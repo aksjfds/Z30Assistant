@@ -97,7 +97,7 @@ fun AdvancedScreen(app: AppContainer, remote: Boolean, back: () -> Unit) {
     fun exit() {
         if (tool == null) back()
         else if (vm.running) { vm.stop("已停止"); back() }
-        else { vm.pendingPermission = false; vm.tool = null; vm.result = ""; vm.error = "" }
+        else { vm.cancelPermission(); vm.tool = null; vm.result = ""; vm.error = "" }
     }
     BackHandler { exit() }
     val display = vm.running || vm.result.isNotEmpty()
@@ -184,17 +184,31 @@ fun AdvancedScreen(app: AppContainer, remote: Boolean, back: () -> Unit) {
     val plan = attempt.getOrNull()
     var pause by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (vm.pendingPermission) {
-            vm.pendingPermission = false
-            if (granted && plan != null) vm.start(plan) else vm.error = "麦克风未授权，其他工具仍可使用"
+        if (vm.pendingPermission != null) {
+            if (granted) vm.permissionGranted = true
+            else {
+                vm.cancelPermission()
+                vm.error = "麦克风未授权，其他工具仍可使用"
+            }
         }
     }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val request = vm.pendingPermission
+    LaunchedEffect(request,vm.permissionGranted,lifecycleState,focused,plan) {
+        if (request != null && vm.permissionGranted && focused &&
+            lifecycleState == Lifecycle.State.RESUMED && lifecycle.currentState == Lifecycle.State.RESUMED)
+            vm.consumeGrant(request,plan)
+    }
     fun start() {
-        if (plan == null) return
+        if (plan == null || vm.pendingPermission != null) return
         if (tool == Tool.Sound && !vm.app.sessions.simulated &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            vm.pendingPermission = true
-            permission.launch(Manifest.permission.RECORD_AUDIO)
+            val d = (vm.app.sessions.state.value as? SessionState.Ready)?.device ?: return
+            vm.pendingPermission = SoundRequest(d.epoch,plan)
+            try { permission.launch(Manifest.permission.RECORD_AUDIO) }
+            catch (_: RuntimeException) { vm.cancelPermission(); vm.error = "无法申请麦克风权限" }
         } else vm.start(plan)
     }
     if (pause) AlertDialog(onDismissRequest = { pause = false },
@@ -234,5 +248,5 @@ fun AdvancedScreen(app: AppContainer, remote: Boolean, back: () -> Unit) {
     }
     Text("请保持本页在前台")
     Button({ if (vm.pending) pause = true else start() },Modifier.fillMaxWidth(),
-        enabled = connected && plan != null && !vm.pendingPermission && !review) { Text(tool.action) }
+        enabled = connected && plan != null && vm.pendingPermission == null && !review) { Text(tool.action) }
 }

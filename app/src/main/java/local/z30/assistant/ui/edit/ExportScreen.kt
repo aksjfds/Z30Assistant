@@ -98,8 +98,12 @@ import local.z30.assistant.ui.transfer.Location
                 if (vm.base != null) TextButton(back) { Text("继续编辑") }
                 Button({
                     if (batch.complete) vm.forget()
-                    finish()
-                    vm.clear()
+                    // An older batch can finish while the current edit is still unsaved.
+                    if (vm.unsaved && vm.base != null) back()
+                    else {
+                        finish()
+                        vm.clear()
+                    }
                 }) { Text(if (batch.complete) "完成" else "保留队列并返回") }
             }
         } else if (vm.selected.isNotEmpty()) {

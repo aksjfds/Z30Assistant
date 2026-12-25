@@ -51,6 +51,11 @@ class MockTransferTest {
         waitFor("E02")
         rule.onNodeWithText("亮度").performClick()
         rule.onNodeWithTag("E03.slider").performTouchInput { swipeRight() }
+        rule.runOnIdle { app.openTransfer.value = true }
+        rule.onNodeWithText("放弃未导出的修改？").assertExists()
+        rule.onNodeWithText("继续编辑").performClick()
+        rule.onNodeWithTag("E02").assertExists()
+        rule.onNodeWithText("撤销").assertIsEnabled()
         rule.onNodeWithText("导出").performClick()
         waitFor("E06.export")
         rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("E06.export") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }

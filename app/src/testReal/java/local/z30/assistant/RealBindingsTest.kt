@@ -3,6 +3,7 @@ package local.z30.assistant
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
 import local.z30.assistant.camera.*
 import local.z30.assistant.camera.model.*
@@ -71,6 +72,43 @@ class RealBindingsTest {
             resources.close()
             resources.close()
             assertEquals(listOf("open $first", "close $first", "open $second", "close $second"), trace)
+        }
+    }
+
+    @Test fun controlReconnectRetainsModeAndBindsNewUsbId() = runTest {
+        for (failure in listOf(null,CameraError.PermissionDenied,CameraError.IdentityChanged)) {
+            val opened = mutableListOf<Target>()
+            val port = object : UnavailableCameraPort(false) {
+                override suspend fun open(target: Target,epoch: UUID): DeviceCaps {
+                    opened += target
+                    if (opened.size == 3 && failure == CameraError.PermissionDenied)
+                        throw CameraException(CameraError.PermissionDenied,"usb.reauthorize")
+                    val id = if (opened.size >= 3) 42 else 7
+                    val serial = if (opened.size == 3 && failure == CameraError.IdentityChanged) "other" else "same"
+                    return readCaps(epoch,if (target is Target.UsbRead) Backend.Mtp else Backend.UsbPtp,
+                        null,serial,emptyList(),emptySet()).copy(usbDeviceId = id)
+                }
+            }
+            val manager = CameraSessionManager(port,backgroundScope,
+                kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),wait = {})
+            val first = manager.open(Target.UsbRead(7))
+            val control = manager.switchUsb(first.epoch)
+            suspend fun lose(epoch: UUID) {
+                manager.route(CameraEvent(epoch,LINK_LOST.toUShort(),null,emptyList()))
+                kotlinx.coroutines.withTimeout(5000) {
+                    manager.state.first { it is SessionState.Ready || it is SessionState.Unavailable }
+                }
+            }
+            lose(control.epoch)
+            assertEquals(Target.UsbControl(7,true),opened[2])
+            if (failure == null) {
+                lose((manager.state.value as SessionState.Ready).device.epoch)
+                assertEquals(Target.UsbControl(42,true),opened[3])
+            } else {
+                assertEquals(failure,(manager.state.value as SessionState.Unavailable).error)
+                assertEquals(3,opened.size)
+            }
+            manager.close()
         }
     }
 

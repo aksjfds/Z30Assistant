@@ -9,8 +9,9 @@ enum class Phase(val label: String) {
     Queued("等待中"), Resolving("正在核对相机文件"), Copying("正在读取"), Verifying("正在校验"),
     Publishing("正在确认保存结果"), Paused("已暂停"), WaitingDevice("等待原相机"),
     WaitingPermission("等待目录授权"), NeedsReview("待核对，未计为成功"),
+    Archived("已采用副本，原目标未确认"),
     Done("已保存"), Skipped("已跳过重复文件"), Failed("失败"), Cancelled("已取消");
-    fun terminal() = this in setOf(Done, Skipped, Failed, Cancelled)
+    fun terminal() = this in setOf(Done, Skipped, Failed, Cancelled, Archived)
 }
 
 @Entity(tableName = "tasks", indices = [Index(value = ["activeKey"], unique = true),
@@ -24,12 +25,20 @@ data class TransferTask(
     val cancelled: Boolean = false, val tempName: String = "", val uri: String? = null,
     val bytes: Long = 0, val outputSize: Long? = null, val streamHash: String? = null,
     val inputHash: String? = null, val outputHash: String? = null, val verification: String = "",
+    val copyOf: String? = null, val resolvedBy: String? = null,
     val reason: String = "", val created: Long = System.currentTimeMillis(), val updated: Long = created
 ) {
     // Publishing always persists the output digest and size before creating any public target.
     fun unverifiedSource() = phase == Phase.NeedsReview && !source.key.startsWith("local:") &&
         source.size == null && inputHash != null && bytes > 0 && uri == null &&
         outputHash == null && outputSize == null && activeKey == uniqueKey()
+
+    fun replacementFor(parent: TransferTask) =
+        copyOf == parent.taskId && source == parent.source && small == parent.small &&
+            taskId != parent.taskId && inputHash != null && inputHash == parent.inputHash &&
+            outputHash != null && outputHash == parent.outputHash &&
+            outputSize != null && outputSize == parent.outputSize &&
+            phase in setOf(Phase.Done,Phase.Archived)
 
     fun filename() = if (small) source.name.substringBeforeLast('.') + "_small.jpg" else source.name
     fun recipe() = if (small) "jpeg-2048-q85-v1" else "original"
@@ -57,7 +66,7 @@ interface TransferDao {
     @Query("SELECT * FROM tasks WHERE phase='Queued' AND pauseRequested=0 ORDER BY created, orderIndex LIMIT 1")
     suspend fun next(): TransferTask?
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun add(tasks: List<TransferTask>): List<Long>
-    @Query("UPDATE tasks SET pauseRequested=:value, phase=CASE WHEN :value AND phase='Queued' THEN 'Paused' WHEN NOT :value AND phase='Paused' THEN 'Queued' ELSE phase END WHERE batchId=:batch AND phase NOT IN ('Done','Skipped','Failed','Cancelled')")
+    @Query("UPDATE tasks SET pauseRequested=:value, phase=CASE WHEN :value AND phase='Queued' THEN 'Paused' WHEN NOT :value AND phase='Paused' THEN 'Queued' ELSE phase END WHERE batchId=:batch AND phase NOT IN ('Done','Skipped','Failed','Cancelled','Archived')")
     suspend fun pauseBatch(batch: String, value: Boolean)
     @Transaction suspend fun relocateBatch(address: TaskAddress, destination: String) {
         val task = checkNotNull(get(address.task))

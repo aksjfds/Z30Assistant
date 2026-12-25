@@ -78,6 +78,7 @@ class EditModel(val app: AppContainer,context: Context) : ViewModel() {
         original = false
     }
     fun undo() { history.undo(); recipe = history.current; draft = null }
+    val unsaved get() = recipe != saved || draft != null
     val canUndo get() = history.canUndo
 
     fun select(entries: List<Pick>,append: Boolean = false,auto: (() -> Unit)? = null) {
@@ -167,12 +168,13 @@ class EditModel(val app: AppContainer,context: Context) : ViewModel() {
         }
     }
     fun tryStyle(key: String,preview: EditRecipe? = null) {
+        val session = history
         val start = recipe
         val tool = tab
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { styles.resolve(key) }
-                if (recipe != start || tool != tab || running || base == null) return@launch
+                if (session !== history || recipe != start || tool != tab || running || base == null) return@launch
                 if (preview != null) draft = preview.copy(geometry = recipe.geometry)
                 else commit(recipe.copy(style = key,strength = 100))
             } catch (e: Exception) { message = e.message.orEmpty() }

@@ -33,7 +33,7 @@ import local.z30.assistant.edit.*
     val crop = vm.tab == 4
     fun exit() {
         if (crop) { vm.draft = null; vm.tab = 0 }
-        else if (vm.recipe != vm.saved || vm.draft != null) dialog = "exit"
+        else if (vm.unsaved) dialog = "exit"
         else { leave(); vm.clear() }
     }
     BackHandler { exit() }

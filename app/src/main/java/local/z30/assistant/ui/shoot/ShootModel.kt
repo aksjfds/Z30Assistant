@@ -22,20 +22,39 @@ class ShootModel(val app: AppContainer, private val remote: Boolean) : ViewModel
     var result by mutableStateOf("")
     var running by mutableStateOf(false)
     var warning by mutableStateOf<CompletableDeferred<Unit>?>(null)
-    var pendingPermission by mutableStateOf(false)
+    var pendingPermission by mutableStateOf<SoundRequest?>(null)
+    var permissionGranted by mutableStateOf(false)
+
+    fun cancelPermission() {
+        pendingPermission = null
+        permissionGranted = false
+    }
+
+    fun consumeGrant(request: SoundRequest, configured: Schedule?) {
+        if (pendingPermission !== request || !permissionGranted) return
+        cancelPermission()
+        val current = (app.sessions.state.value as? SessionState.Ready)?.device?.epoch
+        if (!request.matches(current,configured,tool) || app.shots.needsReview) {
+            error = "相机会话或设置已变化，请核对后重新启动声控"
+            return
+        }
+        start(request.plan,request.epoch)
+    }
     private var operation: Job? = null
     private val queue get() = app.transfers
     val pending get() = !remote && (queue.running.value || queue.tasks.value.any {
         it.phase == Phase.Queued && !it.pauseRequested
     })
     fun stop(reason: String) {
-        pendingPermission = false
+        cancelPermission()
         operation?.cancel(CancellationException(reason))
     }
-    fun start(plan: Schedule) {
+    fun start(plan: Schedule, expected: java.util.UUID? = null) {
         if (running) return
         val initial = (app.sessions.state.value as? SessionState.Ready)?.device
             ?: return run { error = "请先连接相机" }
+        if (expected != null && initial.epoch != expected)
+            return run { error = "相机会话已变化，请重新启动声控" }
         running = true
         error = ""
         result = ""

@@ -189,9 +189,10 @@ private class AndroidLinks(private val context: Context) : Links {
             else -> throw CameraException(CameraError.WrongTarget, "usb")
         }
         resources.step(ConnectStep.UsbPermission)
-        val (manager, device) = usb.attach(id, target is Target.UsbRead && target.reconnect,
-            resources::own, lost)
-        return chooseUsb(target, epoch, resources,
+        val reconnect = (target is Target.UsbRead && target.reconnect) ||
+            (target is Target.UsbControl && target.reconnect)
+        val (manager, device) = usb.attach(id, reconnect, resources::own, lost)
+        val (port, caps) = chooseUsb(target, epoch, resources,
             mtp = {
                 resources.step(ConnectStep.Mtp)
                 MtpReadPort(manager, device, resources.step)
@@ -201,5 +202,6 @@ private class AndroidLinks(private val context: Context) : Links {
                 val wire = UsbContainerCodec(UsbBulkChannel.open(manager, device))
                 PtpOperations(TransactionEngine(wire), Backend.UsbPtp, resources.step)
             })
+        return port to caps.copy(usbDeviceId = device.deviceId)
     }
 }

@@ -42,7 +42,7 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, chrome: 
     val ratings by remember(app) { app.database.ratings().observe() }
         .collectAsStateWithLifecycle(initialValue = null)
     val tasks by app.transfers.tasks.collectAsStateWithLifecycle()
-    val saved = remember(tasks) { tasks.filter { it.uri != null && it.phase.terminal() }
+    val saved = remember(tasks) { tasks.filter { it.uri != null && it.phase in setOf(local.z30.assistant.transfer.Phase.Done,local.z30.assistant.transfer.Phase.Skipped) }
         .map { it.source.ratingKey() }.toSet() }
     val stars = remember(ratings) { ratings.orEmpty().associateBy { it.fingerprint } }
     var kind by rememberSaveable { mutableStateOf<Kind?>(null) }

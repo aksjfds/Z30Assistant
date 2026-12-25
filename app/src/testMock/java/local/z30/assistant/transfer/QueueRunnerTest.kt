@@ -144,8 +144,9 @@ class QueueRunnerTest {
     @Test fun publicationWithoutUriNeverAllowsDiscardEvenAfterRestart() = runTest {
         val source = prepare(listOf(1)).single().copy(size = null)
         queue.localRecord("unused")
+        val hash = "data".byteInputStream().sha()
         val row = TransferTask.create("publish",0,source,"local",false)
-            .copy(phase = Phase.Publishing,bytes = 4,inputHash = "in",outputHash = "out",outputSize = 4)
+            .copy(phase = Phase.Publishing,bytes = 4,inputHash = hash,outputHash = hash,outputSize = 4)
         dao.add(listOf(row))
         val stage = targets.staging(row).apply { writeText("data") }
         val restarted = QueueRunner(dao,sessions,targets,backgroundScope)
@@ -153,6 +154,16 @@ class QueueRunnerTest {
         assertEquals(Phase.NeedsReview,review.phase)
         assertFalse(restarted.discardSource(review))
         assertTrue(stage.exists())
+        assertTrue(restarted.saveSeparate(review))
+        assertTrue(restarted.saveSeparate(review))
+        val saved = dao.all().single { it.copyOf == row.taskId }
+        assertFalse(restarted.acceptCopy(review,row.taskId))
+        assertTrue(restarted.acceptCopy(review,saved.taskId))
+        assertNull(dao.get(row.taskId)?.uri)
+        assertEquals(saved.uri,restarted.exportRecord(row.taskId)?.uri)
+        assertFalse(stage.exists())
+        File(checkNotNull(saved.uri)).delete()
+        assertEquals(Phase.Archived,restarted.exportRecord(row.taskId)?.phase)
     }
 
     @Test fun fullStageAndCompressionPauseBeforeAnyPublication() = runTest {
@@ -221,6 +232,25 @@ class QueueRunnerTest {
         assertEquals("changed",original.readText())
         assertTrue(part.exists())
         assertEquals(Phase.NeedsReview,dao.get(record.taskId)?.phase)
+        val restarted = QueueRunner(dao,sessions,targets,backgroundScope)
+        assertEquals(Phase.NeedsReview,restarted.exportRecord(record.taskId)?.phase)
+        val copy = File(checkNotNull(saved.uri))
+        copy.writeText("tampered")
+        assertFalse(restarted.acceptCopy(record,saved.taskId))
+        assertTrue(part.exists())
+        copy.writeText("data")
+        assertFalse(restarted.acceptCopy(record.copy(attempt = 2),saved.taskId))
+        assertTrue(restarted.acceptCopy(record,saved.taskId))
+        assertFalse(restarted.acceptCopy(record,saved.taskId))
+        assertFalse(part.exists())
+        val archived = checkNotNull(dao.get(record.taskId))
+        assertEquals(Phase.Archived,archived.phase)
+        assertNull(archived.activeKey)
+        assertEquals(original.absolutePath,archived.uri)
+        assertEquals("changed",original.readText())
+        val again = QueueRunner(dao,sessions,targets,backgroundScope)
+        assertEquals(saved,again.exportRecord(record.taskId))
+        assertEquals(2,dao.all().size)
     }
 
     @Test fun staleOwnerCannotReleaseAnotherCameraReservation() = runTest {

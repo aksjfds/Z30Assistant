@@ -16,6 +16,7 @@ private const val DISCARD_REASON = "已放弃未核实长度的私有暂存"
 class QueueRunner(private val dao: TransferDao, private val sessions: CameraSessionManager,
                   val storage: TransferStorage, private val scope: CoroutineScope) : TransferExecutor {
     private val lock = Mutex()
+    private val reviewLock = Mutex()
     private val owner = java.util.concurrent.atomic.AtomicReference<Any?>(null)
     private val remoteRequested get() = owner.get() != null
 
@@ -49,6 +50,7 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
                     if (t.phase != Phase.Cancelled) dao.update(t.next(phase,"取消后恢复"))
                     storage.staging(t).delete()
                 }
+                Phase.Archived -> storage.staging(t).delete()
                 Phase.Publishing -> reconcile(t)
                 Phase.Verifying -> runCatching { publish(t, t.activeKey?.startsWith("review:") == true) }.onFailure { fail(t, it) }
                 Phase.WaitingDevice -> {
@@ -326,24 +328,33 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         }
     }
 
-    suspend fun saveSeparate(t: TransferTask): Boolean = lock.withLock {
+    suspend fun saveSeparate(t: TransferTask): Boolean {
         recovery.await()
-        val old = dao.get(t.taskId) ?: return@withLock false
-        if (!old.matches(t) || old.phase != Phase.NeedsReview || old.outputHash == null || old.outputSize == null) return@withLock false
+        return lock.withLock { reviewLock.withLock { saveSeparateLocked(t) } }
+    }
+
+    private suspend fun saveSeparateLocked(t: TransferTask): Boolean {
+        val old = dao.get(t.taskId) ?: return false
+        if (!old.matches(t) || old.phase != Phase.NeedsReview || old.outputHash == null || old.outputSize == null) return false
+        // A second click may have waited for the first publication to finish.
+        for (existing in dao.all()) {
+            if (existing.replacementFor(old) && verifiedReplacement(old,existing.taskId) != null)
+                return true
+        }
         val folder = storage.folder.value
         val input = storage.staging(old)
         if (!storage.writable(folder) || !input.isFile || input.length() != old.bytes ||
-            input.inputStream().sha() != old.inputHash) return@withLock false
+            input.inputStream().sha() != old.inputHash) return false
         val fresh = TransferTask.create(UUID.randomUUID().toString(), 0, old.source, folder, old.small)
-        val next = fresh.copy(activeKey = "review:" + old.taskId, bytes = old.bytes,
+        val next = fresh.copy(copyOf = old.taskId, activeKey = "review:" + old.taskId, bytes = old.bytes,
             inputHash = old.inputHash, streamHash = old.streamHash,
             outputHash = old.outputHash, outputSize = old.outputSize,
             verification = "另存自任务 ${old.taskId} · ${old.verification}",
             phase = Phase.Verifying)
         val copied = storage.staging(next)
-        try {
+        return try {
             input.copyTo(copied)
-            if (dao.add(listOf(next)).single() == -1L) { copied.delete(); return@withLock false }
+            if (dao.add(listOf(next)).single() == -1L) { copied.delete(); return false }
             publish(next, forceNew = true)
             dao.get(next.taskId)?.phase == Phase.Done
         } catch (e: Exception) {
@@ -369,12 +380,60 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         return discarded
     }
 
-    suspend fun reconcile(t: TransferTask) {
+    // Follow only explicit, durable approvals. Never substitute a same-name file.
+    private suspend fun verifiedReplacement(parent: TransferTask, id: String): TransferTask? {
+        var current = parent
+        var nextId = id
+        val seen = mutableSetOf(parent.taskId)
+        while (seen.add(nextId)) {
+            val copy = dao.get(nextId) ?: return null
+            if (!copy.replacementFor(current)) return null
+            if (copy.phase == Phase.Done) {
+                val uri = copy.uri ?: return null
+                if (uri == parent.uri) return null
+                val actual = try { storage.hash(uri) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { return null }
+                return copy.takeIf { it.outputHash == actual }
+            }
+            current = copy
+            nextId = copy.resolvedBy ?: return null
+        }
+        return null
+    }
+
+    suspend fun acceptCopy(t: TransferTask, copyId: String): Boolean {
+        recovery.await()
+        return lock.withLock {
+            reviewLock.withLock approval@{
+                val old = dao.get(t.taskId) ?: return@approval false
+                if (!old.matches(t) || old.phase != Phase.NeedsReview) return@approval false
+                val verified = verifiedReplacement(old,copyId) ?: return@approval false
+                val archived = dao.change(old) { current ->
+                    if (current.phase != Phase.NeedsReview) current
+                    else current.copy(resolvedBy = copyId).next(Phase.Archived,
+                        "原目标状态未知，已选择核验通过的副本 · ${verified.uri}")
+                }
+                if (archived == null || archived.resolvedBy != copyId || archived.phase != Phase.Archived) return@approval false
+                storage.staging(old).delete()
+                true
+            }
+        }
+    }
+
+    suspend fun exportRecord(id: String): TransferTask? {
+        val original = localRecord(id) ?: return null
+        if (original.phase != Phase.Archived) return original
+        return original.resolvedBy?.let { verifiedReplacement(original,it) } ?: original
+    }
+
+    suspend fun reconcile(t: TransferTask): Unit = reviewLock.withLock {
         val old = dao.get(t.taskId) ?: return
         if (!old.matches(t) || old.uri == null || old.phase !in setOf(Phase.Publishing, Phase.NeedsReview)) return
         val ok = runCatching { Publication.reconcile(old, storage.publication(old, null), dao::update) }.getOrDefault(false)
         if (!ok) dao.update(old.next(Phase.NeedsReview, "无法确认目标完整性，保留原对象"))
         if (ok) storage.staging(old).delete()
+        Unit
     }
 
     suspend fun pause(batch: String, value: Boolean) = dao.pauseBatch(batch, value)

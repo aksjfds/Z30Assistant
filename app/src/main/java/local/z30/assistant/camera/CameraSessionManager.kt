@@ -113,8 +113,15 @@ class CameraSessionManager(
                     if (device.epoch != epoch) throw CameraException(CameraError.StaleEpoch, "open")
                     if (expected != null && expected != device.identityDigest)
                         throw CameraException(CameraError.IdentityChanged, "identity")
-                    if (target is Target.UsbControl && device.backend == Backend.Mtp)
-                        destination = Target.UsbRead(target.deviceId)
+                    // Only adopt a newly enumerated ID after validating the original camera.
+                    destination = when (target) {
+                        is Target.UsbRead -> Target.UsbRead(device.usbDeviceId ?: target.deviceId)
+                        is Target.UsbControl -> {
+                            val id = device.usbDeviceId ?: target.deviceId
+                            if (device.backend == Backend.Mtp) Target.UsbRead(id) else Target.UsbControl(id)
+                        }
+                        else -> target
+                    }
                     history?.remember(device)
                     changes.value = SessionState.Ready(device)
                 }
@@ -163,6 +170,7 @@ class CameraSessionManager(
             id to when (target) {
                 is Target.WifiEndpoint -> target.copy(networkHandle = device.networkHandle)
                 is Target.UsbRead -> target.copy(reconnect = true)
+                is Target.UsbControl -> target.copy(reconnect = true)
                 else -> target
             }
         }

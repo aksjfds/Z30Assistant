@@ -22,6 +22,17 @@ class ProgramTest {
     private val audio = object : AudioInput { override fun frames() = emptyFlow<ShortArray>() }
     private val program = Program(time,audio,{ ZoneOffset.UTC }) { time.elapsed += it }
 
+    @Test fun soundGrantOnlyMatchesOriginalRequest() {
+        val epoch = java.util.UUID.randomUUID()
+        val plan = Schedule(Tool.Sound)
+        val request = SoundRequest(epoch,plan)
+        assertTrue(request.matches(epoch,plan,Tool.Sound))
+        assertFalse(request.matches(java.util.UUID.randomUUID(),plan,Tool.Sound))
+        assertFalse(request.matches(null,plan,Tool.Sound))
+        assertFalse(request.matches(epoch,plan,null))
+        assertFalse(request.matches(epoch,plan.copy(seconds = 10),Tool.Sound))
+    }
+
     @Test fun validationAndLocalAmbiguity() {
         assertTrue(runCatching { Schedule(Tool.Interval,0) }.isFailure)
         assertTrue(runCatching { Schedule(Tool.Interval,count = 0) }.isFailure)

@@ -30,6 +30,11 @@ data class Schedule(val tool: Tool, val seconds: Long = 5, val count: Int = 1,
     }
 }
 
+data class SoundRequest(val epoch: UUID, val plan: Schedule) {
+    fun matches(current: UUID?, configured: Schedule?, tool: Tool?) =
+        tool == Tool.Sound && plan.tool == tool && configured == plan && current == epoch
+}
+
 data class Progress(val status: String = "正在检查相机", val ok: Int = 0,
                     val skipped: Int = 0, val failed: Int = 0,
                     val db: Double = -96.0, val threshold: Double = -45.0)

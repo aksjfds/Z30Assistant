@@ -59,16 +59,37 @@ fun Z30Navigation(container: AppContainer) {
     fun openEditor() = nav.navigate("edit/session/current") { launchSingleTop = true }
     fun export() = nav.navigate("edit/export/current") { launchSingleTop = true }
     val requested by container.openTransfer.collectAsStateWithLifecycle()
-    LaunchedEffect(requested) {
-        if (requested) {
-            // A saved camera back stack retains its ViewModels and the transfer reservation.
-            // Dispose the camera sub-flow on notification exits, including nested shooting.
-            when (nav.currentDestination?.route) {
-                "camera/remote", "advanced/{source}" ->
-                    nav.popBackStack(Tab.Camera.route, inclusive = false, saveState = false)
+    fun dismissTransfer() {
+        container.openTransfer.value = false
+        container.transfers.focus.value = null
+    }
+    fun followNotification() {
+        container.openTransfer.value = false
+        // Never retain a discarded editor or a camera reservation on a saved tab stack.
+        when (nav.currentDestination?.route) {
+            "camera/remote", "advanced/{source}" ->
+                nav.popBackStack(Tab.Camera.route, inclusive = false, saveState = false)
+            "edit/session/{draftId}", "edit/export/{batchId}" -> {
+                if (nav.currentDestination?.route == "edit/export/{batchId}") nav.popBackStack()
+                if (nav.currentDestination?.route == "edit/session/{draftId}") nav.popBackStack()
+                editor.clear()
             }
-            nav.select(Tab.Transfer)
-            container.openTransfer.value = false
+        }
+        nav.select(Tab.Transfer)
+    }
+    val editingBusy = editor.running || editor.busy || editor.importing
+    if (requested && fullEdit && editingBusy) {
+        AlertDialog(onDismissRequest = ::dismissTransfer,
+            title = { Text("正在处理照片") },
+            text = { Text("请等待处理完成，或先暂停导出再查看传输。") },
+            confirmButton = { TextButton(::dismissTransfer) { Text("留在当前页") } })
+    } else if (requested && fullEdit && editor.unsaved) {
+        Confirm("放弃未导出的修改？","放弃修改并查看传输","继续编辑",::dismissTransfer) {
+            followNotification()
+        }
+    } else {
+        LaunchedEffect(requested,entry) {
+            if (requested && entry != null && container.openTransfer.value) followNotification()
         }
     }
     val lastMethod by container.history.backend.collectAsStateWithLifecycle()
@@ -175,7 +196,7 @@ fun Z30Navigation(container: AppContainer) {
             composable(Tab.Album.route) { AlbumScreen(container, { nav.select(Tab.Transfer) }, { albumDetail = it }) { nav.select(Tab.Camera) } }
             composable(Tab.Transfer.route) {
                 TransferScreen(container, { task ->
-                    if (!editor.busy && !editor.running) {
+                    if (!editor.busy && !editor.running && !editor.importing && !editor.unsaved) {
                         editor.clear()
                         openEditor()
                         editor.select(listOf(task.pick()),auto = {})

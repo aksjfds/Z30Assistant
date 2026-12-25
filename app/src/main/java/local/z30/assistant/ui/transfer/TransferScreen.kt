@@ -271,6 +271,23 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, chrome: (Boo
     val context = LocalContext.current
     val jobs = app.transfers
     var missing by remember { mutableStateOf(false) }
+    val records by jobs.tasks.collectAsStateWithLifecycle()
+    val copies = records.filter { it.replacementFor(t) }
+    var selectedCopy by remember(t.taskId,t.attempt) { mutableStateOf<String?>(null) }
+    val selected = copies.find { it.taskId == selectedCopy }
+    if (t.phase == Phase.NeedsReview && selected != null) AlertDialog(
+        onDismissRequest = { selectedCopy = null },
+        title = { Text("采用副本并归档原任务？") },
+        text = { Text("将再次校验副本。原目标保持不动，仍标记为未确认。仅清理原任务的私有暂存。导出批次可通过重新核对采用此副本。") },
+        dismissButton = { TextButton({ selectedCopy = null }) { Text("取消") } },
+        confirmButton = { TextButton({
+            selectedCopy = null
+            app.scope.launch {
+                jobs.message.value = if (runCatching { jobs.acceptCopy(t,selected.taskId) }.getOrDefault(false))
+                    "已采用副本，原任务已归档" else "副本无法核实或记录已变化，未确认归档"
+            }
+            close()
+        },Modifier.testTag("T03.acceptCopy")) { Text("确认采用") } })
     var saveCopy by remember(t.taskId,t.attempt) { mutableStateOf(false) }
     var reselect by remember { mutableStateOf(false) }
     var approval by remember { mutableStateOf(false) }
@@ -354,7 +371,7 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, chrome: (Boo
         confirmButton = { TextButton({
             saveCopy = false
             app.scope.launch {
-                jobs.message.value = if (runCatching { jobs.saveSeparate(t) }.getOrDefault(false)) "新副本已保存，原记录仍待核对" else "暂存文件或目标不可用，未确认保存"
+                jobs.message.value = if (runCatching { jobs.saveSeparate(t) }.getOrDefault(false)) "副本已保存。请在原任务详情确认采用并归档" else "暂存文件或目标不可用，未确认保存"
             }
             close()
         }) { Text("另存新副本") } })
@@ -384,6 +401,11 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, chrome: (Boo
                     TextButton({ discard = true },Modifier.testTag("T03.discard")) { Text("放弃本次下载") }
                 } else if (t.uri == null) Text("无法确认原目标位置，保留原记录。")
                 else TextButton({ scope.launch(Dispatchers.IO) { jobs.reconcile(t) } }) { Text("重新核对") }
+                copies.forEach { copy ->
+                    TextButton({ selectedCopy = copy.taskId }) {
+                        Text("采用副本并归档 · " + if (copy.phase == Phase.Done) copy.uri else copy.reason)
+                    }
+                }
                 if (t.outputHash != null && t.outputSize != null) TextButton({ saveCopy = true }) { Text("另存新副本") }
             }
             Phase.WaitingPermission -> AuthorizeAction { reselect = true }

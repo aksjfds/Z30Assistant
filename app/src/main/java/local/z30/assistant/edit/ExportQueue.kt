@@ -93,7 +93,7 @@ class ExportQueue(private val context: Context,private val queue: QueueRunner,
     suspend fun checkpoint(batch: Batch,cancel: Boolean): Batch {
         val reconciled = batch.copy(items = batch.items.map { item ->
             if (item.status != Outcome.Waiting) return@map item
-            val record = queue.localRecord(item.id) ?: return@map item
+            val record = queue.exportRecord(item.id) ?: return@map item
             val uri = record.uri
             if (record.phase == Phase.Done && uri != null && uri != item.source.uri)
                 item.copy(status = Outcome.Done,uri = uri,actual = context.contentResolver.filename(Uri.parse(uri)))
@@ -137,7 +137,7 @@ class ExportQueue(private val context: Context,private val queue: QueueRunner,
             }
             val record = checkNotNull(queue.localRecord(item.id))
             if (record.phase == Phase.NeedsReview) queue.reconcile(record)
-            val final = checkNotNull(queue.localRecord(item.id))
+            val final = checkNotNull(queue.exportRecord(item.id))
             val uri = final.uri
             if (final.phase == Phase.Done && uri != null && uri != s.uri)
                 item.copy(status = Outcome.Done,uri = uri,actual = context.contentResolver.filename(Uri.parse(uri)))

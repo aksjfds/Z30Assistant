@@ -4,7 +4,7 @@ import java.util.UUID
 
 sealed interface Target {
     data class UsbRead(val deviceId: Int, val reconnect: Boolean = false) : Target
-    data class UsbControl(val deviceId: Int) : Target
+    data class UsbControl(val deviceId: Int, val reconnect: Boolean = false) : Target
     data class WifiEndpoint(val address: String, val port: Int = 15740, val networkHandle: Long? = null) : Target
     data object Simulated : Target
 }
@@ -26,7 +26,8 @@ data class DeviceCaps(
     val batteryPercent: Int? = null,
     val networkHandle: Long? = null,
     val fallbackReason: String? = null,
-    val recognized: Boolean = false
+    val recognized: Boolean = false,
+    val usbDeviceId: Int? = null
 ) {
     fun availability(feature: Capability) = capabilities[feature] ?: Availability(Support.Unknown)
 }
