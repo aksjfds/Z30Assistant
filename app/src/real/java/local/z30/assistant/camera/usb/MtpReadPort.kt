@@ -74,8 +74,8 @@ internal class MtpReadPort(private val usb: UsbManager, private val device: UsbD
                 it >= 0 && it != 0xffffffffL
             }, data.imagePixWidthLong.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt(),
             data.imagePixHeightLong.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt(),
-            data.dateCreated.takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).toString() },
-            null, null, data.parent.toUInt())
+            local.z30.assistant.catalog.CameraDates.local(data.dateCreated),
+            null, null, data.parent.toUInt(),local.z30.assistant.catalog.CameraDates.local(data.dateModified))
     }
 
     override suspend fun thumb(ref: ObjectRef): ByteArray? {

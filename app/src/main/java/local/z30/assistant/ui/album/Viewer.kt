@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -23,6 +25,9 @@ import local.z30.assistant.app.AppContainer
 import local.z30.assistant.catalog.*
 import local.z30.assistant.data.Rating
 import local.z30.assistant.transfer.*
+
+private val zoomSaver = listSaver<Zoom,Float>(
+    save = { listOf(it.scale,it.x,it.y) }, restore = { Zoom(it[0],it[1],it[2]) })
 
 data class Zoom(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
     fun change(factor: Float, dx: Float, dy: Float): Zoom {
@@ -110,15 +115,17 @@ data class Zoom(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
 }
 
 @Composable private fun Compare(app: AppContainer, groups: List<Group>, online: Boolean, close: () -> Unit) {
-    var synced by remember { mutableStateOf(true) }
-    var a by remember { mutableStateOf(Zoom()) }
-    var b by remember { mutableStateOf(Zoom()) }
-    var active by remember { mutableIntStateOf(0) }
+    var synced by rememberSaveable { mutableStateOf(true) }
+    var a by rememberSaveable(stateSaver = zoomSaver) { mutableStateOf(Zoom()) }
+    var b by rememberSaveable(stateSaver = zoomSaver) { mutableStateOf(Zoom()) }
+    var active by rememberSaveable { mutableIntStateOf(0) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     @Composable fun pane(index: Int, modifier: Modifier) {
         val f = groups[index].cover
         val zoom = if (index == 0) a else b
-        Box(modifier.border(1.dp, if (index == active) MaterialTheme.colorScheme.primary else Color.Gray)) {
+        Box(modifier.testTag("A04.pane.$index").semantics {
+            stateDescription = "缩放 ${zoom.scale}，偏移 ${zoom.x}，${zoom.y}"
+        }.border(1.dp, if (index == active) MaterialTheme.colorScheme.primary else Color.Gray)) {
             Box(Modifier.padding(2.dp)) {
                 Photo(app, f, online, zoom, null, null, {
                     active = index
@@ -134,7 +141,8 @@ data class Zoom(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
         if (landscape) Row(Modifier.weight(1f)) { pane(0, Modifier.weight(1f)); pane(1, Modifier.weight(1f)) }
         else Column(Modifier.weight(1f)) { pane(0, Modifier.weight(1f)); pane(1, Modifier.weight(1f)) }
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            Switch(synced, { synced = it; if (it) { if (active == 0) b = a else a = b } })
+            Switch(synced, { synced = it; if (it) { if (active == 0) b = a else a = b } },
+                Modifier.semantics { contentDescription = "同步缩放" })
             Text("同步缩放")
             TextButton({ a = Zoom(); b = Zoom() }) { Text("复位") }
             TextButton(close) { Text("完成") }
@@ -148,19 +156,19 @@ fun Viewer(app: AppContainer, groups: List<Group>, start: Int, compare: Boolean,
     BackHandler(onBack = close)
     if (compare) { Compare(app, groups, online, close); return }
     val pager = rememberPagerState(initialPage = start) { groups.size }
-    val group = groups[pager.currentPage]
-    var choice by remember(group.key) { mutableIntStateOf(0) }
-    val f = group.files[choice]
+    val group = groups[pager.currentPage.coerceIn(groups.indices)]
+    var choice by rememberSaveable(group.key) { mutableIntStateOf(0) }
+    val f = group.files.getOrElse(choice) { group.cover }
     val rating = ratings[f.ratingKey()] ?: Rating(f.ratingKey())
     val scope = rememberCoroutineScope()
     val dir = LocalContext.current.cacheDir
-    var zoom by remember(f.key) { mutableStateOf(Zoom()) }
+    var zoom by rememberSaveable(f.key,stateSaver = zoomSaver) { mutableStateOf(Zoom()) }
     var high by remember(f.key) { mutableStateOf<Bitmap?>(null) }
     var info by remember(f.key) { mutableStateOf(false) }
     var details by remember(f.key) { mutableStateOf("") }
     var confirm by remember(f.key) { mutableStateOf(false) }
     var load by remember(f.key) { mutableStateOf(false) }
-    var controls by remember { mutableStateOf(true) }
+    var controls by rememberSaveable { mutableStateOf(true) }
     BackHandler(zoom.scale > 1f) { zoom = Zoom() }
     var region by remember(f.key) { mutableStateOf<RegionPreview?>(null) }
     var reading by remember(f.key) { mutableStateOf(false) }
@@ -232,7 +240,7 @@ fun Viewer(app: AppContainer, groups: List<Group>, start: Int, compare: Boolean,
             Spacer(Modifier.weight(1f))
             Text(if (high == null) "缩略图" else if (f.kind == Kind.NEF) "内嵌预览" else "高清预览")
         }
-        HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = zoom.scale == 1f) { i ->
+        HorizontalPager(pager, Modifier.weight(1f), key = { groups[it].key }, userScrollEnabled = zoom.scale == 1f) { i ->
             val current = i == pager.currentPage
             val item = if (current) f else groups[i].cover
             key(item.key) {
@@ -240,7 +248,7 @@ fun Viewer(app: AppContainer, groups: List<Group>, start: Int, compare: Boolean,
                     { zoom = it }) { controls = !controls }
             }
         }
-        if (controls) Column(Modifier.heightIn(max = 208.dp).verticalScroll(rememberScrollState())) {
+        if (controls) Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .36f).dp).verticalScroll(rememberScrollState())) {
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 group.files.forEachIndexed { index, member ->
                     FilterChip(choice == index, { choice = index }, label = { Text(member.name) })
@@ -250,6 +258,8 @@ fun Viewer(app: AppContainer, groups: List<Group>, start: Int, compare: Boolean,
                 Text("已读 %.1f MB".format(received / 1e6))
                 TextButton({ load = false; details = "已取消读取" }) { Text("取消读取") }
             }
+            if (f.fingerprint == null) Text("收藏与评分仅关联当前目录快照，重新连接后不自动继承",
+                style = MaterialTheme.typography.labelSmall)
             if (info) Text("${f.directory} · ${f.stamp.ifEmpty { "—" }} · ${f.width ?: "—"} × ${f.height ?: "—"}\n$details")
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 if (f.kind != Kind.VIDEO) {

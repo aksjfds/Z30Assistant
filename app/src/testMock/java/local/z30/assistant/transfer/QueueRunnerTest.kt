@@ -52,9 +52,10 @@ private class LocalTargets(private val root: File) : TransferStorage {
     override fun writable(location: String) = granted
     override fun staging(t: TransferTask) = File(root, t.tempName)
     override fun hash(uri: String) = File(uri).inputStream().sha()
+    var writeFailure: Exception? = null
     override fun publication(t: TransferTask, file: File?) = object : PublicationTarget {
         override fun create() = File(root, t.tempName + ".saved").absolutePath
-        override fun write(uri: String) { checkNotNull(file).copyTo(File(uri)) }
+        override fun write(uri: String) { writeFailure?.let { throw it }; checkNotNull(file).copyTo(File(uri)) }
         override fun hash(uri: String) = this@LocalTargets.hash(uri)
         override fun finish(uri: String) { check(File(uri).exists()) }
     }
@@ -113,6 +114,129 @@ class QueueRunnerTest {
         return handles.map {
             checkNotNull(MediaEntry.from(d.identityDigest, sessions.info(ObjectRef(d.epoch,1u,it.toUInt()))))
         }
+    }
+
+    @Test fun onlyUnpublishedSourceCanBeDiscardedAndQueuedAgain() = runTest {
+        val source = prepare(listOf(1)).single().copy(size = null)
+        val task = TransferTask.create("source",0,source,"local",false)
+        val stage = targets.staging(task).apply { writeText("data") }
+        val row = task.copy(phase = PublishRecovery.verify(4,4,null,null,"hash",false),
+            bytes = 4,inputHash = stage.inputStream().sha())
+        queue.localRecord(task.taskId)
+        dao.add(listOf(row))
+        assertFalse(queue.discardSource(row.copy(attempt = 2)))
+        queue.reconcile(row)
+        assertEquals(row,dao.get(task.taskId))
+        assertTrue(stage.exists())
+        assertTrue(queue.discardSource(row))
+        assertFalse(queue.discardSource(row))
+        assertFalse(stage.exists())
+        assertEquals(Phase.Cancelled,dao.get(task.taskId)?.phase)
+        assertNull(dao.get(task.taskId)?.activeKey)
+        // Simulate process death after the DB commit and before private cleanup.
+        stage.writeText("leftover")
+        val restarted = QueueRunner(dao,sessions,targets,backgroundScope)
+        assertEquals(Phase.Cancelled,restarted.localRecord(task.taskId)?.phase)
+        assertFalse(stage.exists())
+        assertTrue(restarted.enqueue(listOf(source),"local",false))
+    }
+
+    @Test fun publicationWithoutUriNeverAllowsDiscardEvenAfterRestart() = runTest {
+        val source = prepare(listOf(1)).single().copy(size = null)
+        queue.localRecord("unused")
+        val row = TransferTask.create("publish",0,source,"local",false)
+            .copy(phase = Phase.Publishing,bytes = 4,inputHash = "in",outputHash = "out",outputSize = 4)
+        dao.add(listOf(row))
+        val stage = targets.staging(row).apply { writeText("data") }
+        val restarted = QueueRunner(dao,sessions,targets,backgroundScope)
+        val review = checkNotNull(restarted.localRecord(row.taskId))
+        assertEquals(Phase.NeedsReview,review.phase)
+        assertFalse(restarted.discardSource(review))
+        assertTrue(stage.exists())
+    }
+
+    @Test fun fullStageAndCompressionPauseBeforeAnyPublication() = runTest {
+        val files = prepare(listOf(1,3))
+        queue.localRecord("unused")
+        val full = object : TransferStorage by targets {
+            override fun stageTarget(file: File,check: () -> Unit) = object : OutputTarget() {
+                override fun openStream() = object : DataSink {
+                    override fun write(bytes: ByteArray,offset: Int,count: Int) {
+                        file.writeBytes(bytes.copyOfRange(offset,offset + count))
+                        throw local.z30.assistant.camera.model.CameraException(
+                            local.z30.assistant.camera.model.CameraError.NoSpace,"write")
+                    }
+                    override fun close() = Unit
+                }
+            }
+        }
+        val staging = QueueRunner(dao,sessions,full,backgroundScope)
+        staging.enqueue(files,"local",false)
+        staging.drain()
+        assertTrue(dao.all().all { it.phase == Phase.Paused && it.pauseRequested && it.uri == null })
+        assertFalse(targets.staging(dao.all().first()).exists())
+        val broken = object : TransferStorage by targets {
+            override fun compress(input: File): File = throw java.io.IOException("ENOSPC")
+        }
+        val compression = QueueRunner(dao,sessions,broken,backgroundScope)
+        assertTrue(compression.enqueue(files,"local",true))
+        compression.drain()
+        assertEquals(4,dao.all().size)
+        assertTrue(dao.all().all { it.phase == Phase.Paused && it.pauseRequested && it.uri == null })
+        assertTrue(dao.all().none { targets.staging(it).exists() })
+    }
+
+    @Test fun fullTargetRetainsPublicationAndPausesRemainingDownloads() = runTest {
+        val files = prepare(listOf(1,2))
+        targets.writeFailure = java.io.IOException("write",java.io.IOException("ENOSPC"))
+        queue.enqueue(files,"local",false)
+        queue.drain()
+        val (first,second) = dao.all()
+        assertEquals(Phase.NeedsReview,first.phase)
+        assertNotNull(first.uri)
+        assertTrue(targets.staging(first).exists())
+        assertFalse(queue.discardSource(first))
+        assertEquals(Phase.Paused,second.phase)
+        assertTrue(second.pauseRequested)
+        assertNull(dao.next())
+    }
+
+    @Test fun separateCopyKeepsUnknownTargetAndBothJournalEntries() = runTest {
+        val source = prepare(listOf(1)).single()
+        queue.localRecord("unused")
+        val task = TransferTask.create("batch",0,source,"local",false)
+        val original = temp.newFile("changed.jpg").apply { writeText("changed") }
+        val part = targets.staging(task).apply { writeText("data") }
+        val hash = part.inputStream().sha()
+        val record = task.copy(phase = Phase.NeedsReview,inputHash = hash,bytes = 4,
+            outputHash = hash,outputSize = 4,uri = original.absolutePath)
+        dao.add(listOf(record))
+        queue.reconcile(record)
+        assertEquals(Phase.NeedsReview,dao.get(record.taskId)?.phase)
+        assertTrue(queue.saveSeparate(record))
+        val saved = dao.all().last()
+        assertEquals(Phase.Done,saved.phase)
+        assertTrue(saved.verification.contains(record.taskId))
+        assertEquals(hash,targets.hash(checkNotNull(saved.uri)))
+        assertEquals("changed",original.readText())
+        assertTrue(part.exists())
+        assertEquals(Phase.NeedsReview,dao.get(record.taskId)?.phase)
+    }
+
+    @Test fun staleOwnerCannotReleaseAnotherCameraReservation() = runTest {
+        val files = prepare(listOf(1))
+        queue.enqueue(files,"local",false)
+        val first = Any()
+        val second = Any()
+        queue.reserveRemote(first)
+        queue.releaseRemote(first)
+        queue.reserveRemote(second)
+        queue.releaseRemote(first)
+        queue.drain()
+        assertEquals(Phase.Queued,dao.all().single().phase)
+        queue.releaseRemote(second)
+        queue.drain()
+        assertEquals(Phase.Done,dao.all().single().phase)
     }
 
     @Test fun thirtyRealQueueDecisionsIncludeDuplicateAndUnsupportedVideo() = runTest {
@@ -182,5 +306,22 @@ class QueueRunnerTest {
         queue.drain()
         assertTrue(dao.all().all { it.phase == Phase.Done && it.attempt == 2 &&
             it.source.epoch != files.first().epoch })
+    }
+
+    @Test fun manualSelectionRechecksCurrentObjectAndPreservesPause() = runTest {
+        val current = prepare(listOf(1)).single()
+        queue.localRecord("ready")
+        val old = current.copy(epoch = java.util.UUID.randomUUID().toString(),key = "previous",fingerprint = null)
+        val task = TransferTask.create("manual",0,old,"local",false)
+            .copy(phase = Phase.WaitingDevice,pauseRequested = true)
+        dao.add(listOf(task))
+        assertFalse(queue.reselect(task,current.copy(size = 555L)))
+        assertTrue(queue.reselect(task,current))
+        assertFalse(queue.reselect(task,current))
+        val restored = dao.all().single()
+        assertEquals(current,restored.source)
+        assertEquals(Phase.Paused,restored.phase)
+        assertEquals(2,restored.attempt)
+        assertEquals(0L,restored.bytes)
     }
 }

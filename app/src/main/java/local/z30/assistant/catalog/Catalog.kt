@@ -5,6 +5,24 @@ import java.util.UUID
 import local.z30.assistant.camera.model.*
 import local.z30.assistant.data.Rating
 
+object CameraDates {
+    private val full = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss",java.util.Locale.ROOT)
+        .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+    fun local(millis: Long,zone: java.time.ZoneId = java.time.ZoneId.systemDefault()) =
+        millis.takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).format(full) }
+
+    private fun parse(value: String?): String? {
+        val digits = value?.filter(Char::isDigit)?.take(14) ?: return null
+        return runCatching {
+            if (digits.length == 8) java.time.LocalDate.parse(digits,java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+            else java.time.LocalDateTime.parse(digits,full)
+            digits.takeUnless { it.startsWith("0000") }
+        }.getOrNull()
+    }
+    // Eight digits can group a day but cannot prove simultaneous exposures.
+    fun stamp(capture: String?,modified: String?) = parse(capture) ?: parse(modified)?.take(8).orEmpty()
+}
+
 enum class Kind(val label: String) { JPEG("JPEG"), NEF("NEF"), VIDEO("视频") }
 
 @Entity(tableName = "media")
@@ -36,8 +54,8 @@ data class MediaEntry(
                     else -> return null
                 }
             }
-            val stamp = file.captureTimeRaw.orEmpty().filter(Char::isDigit).take(14)
-            val stable = file.fingerprint?.takeIf { device != null }?.let { "$device:$it" }
+            val stamp = CameraDates.stamp(file.captureTimeRaw,file.modifiedRaw)
+            val stable = file.fingerprint?.takeIf { !device.isNullOrBlank() && it.isNotBlank() }?.let { "$device:$it" }
             val key = "$r:$stamp:${file.directory}/${file.name}:${file.size}"
             return MediaEntry(key, r.epoch.toString(), device, r.storageId.toLong(), r.handle.toLong(),
                 file.directory, file.name, stamp, kind, file.size, file.width, file.height,
@@ -62,20 +80,29 @@ data class Group(val files: List<MediaEntry>) {
 }
 
 object PairResolver {
+    fun selected(groups: List<Group>, keys: List<String>): List<Group> {
+        val order = keys.withIndex().associate { it.value to it.index }
+        return groups.mapNotNull { g ->
+            g.files.filter { it.key in order }.takeIf { it.isNotEmpty() }?.let(::Group)
+        }.sortedBy { g -> g.files.minOf { order.getValue(it.key) } }
+    }
+
     private data class Identity(val epoch: String, val storage: Long, val dir: String, val stem: String, val time: String)
     fun groups(files: List<MediaEntry>, filter: Filter = Filter(), ratings: Map<String, Rating> = emptyMap()): List<Group> {
-        val visible = files.filter { f ->
+        fun visible(f: MediaEntry): Boolean {
             val r = ratings[f.ratingKey()]
-            (filter.kind == null || filter.kind == f.kind) && (!filter.favorite || r?.favorite == true) &&
+            return (filter.kind == null || filter.kind == f.kind) && (!filter.favorite || r?.favorite == true) &&
                 (r?.stars ?: 0) >= filter.stars
         }
-        return visible.groupBy { f ->
+        return files.groupBy { f ->
             Identity(f.epoch, f.storage, f.directory, f.name.substringBeforeLast('.').uppercase(), f.stamp)
         }.values.flatMap { candidates ->
             val photos = candidates.filter { it.kind != Kind.VIDEO }
             if (photos.size == 2 && photos.first().stamp.length == 14 && photos.first().kind != photos.last().kind)
                 listOf(Group(photos.sortedBy { it.kind })) + candidates.filter { it.kind == Kind.VIDEO }.map { Group(listOf(it)) }
             else candidates.map { Group(listOf(it)) }
+        }.mapNotNull { group ->
+            group.files.filter(::visible).takeIf { it.isNotEmpty() }?.let(::Group)
         }.sortedWith(compareByDescending<Group> { it.cover.stamp }.thenBy { it.key })
     }
 }

@@ -60,24 +60,26 @@ fun DownloadSheet(app: AppContainer, groups: List<Group>, cancel: () -> Unit, ac
     val jobs = app.transfers
     val folder by jobs.storage.folder.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var pair by remember { mutableStateOf<Kind?>(Kind.JPEG) }
-    var small by remember { mutableStateOf(jobs.defaultSmall.value) }
-    var exclude by remember { mutableStateOf(false) }
-    var show by remember { mutableStateOf(false) }
+    var pair by rememberSaveable { mutableStateOf<Kind?>(Kind.JPEG) }
+    var small by rememberSaveable { mutableStateOf(jobs.defaultSmall.value) }
+    var exclude by rememberSaveable { mutableStateOf(false) }
+    var show by rememberSaveable { mutableStateOf(false) }
     var location by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val all = groups.flatMap { it.expand(pair) }
     val files = if (small) all.filter { it.kind == Kind.JPEG } else all
     val excluded = all.size - files.size
-    val total = files.sumOf { it.size ?: 0L }
+    val total = files.fold(0L) { sum, item -> SpaceBudget.add(sum,item.size ?: 0L) }
     val unknown = files.count { it.size == null }
     val writable by produceState(false, folder, location) {
         value = false
         value = withContext(Dispatchers.IO) { jobs.storage.writable(folder) }
     }
     val space = LocalContext.current.filesDir.usableSpace
-    val enough = space > total + (files.maxOfOrNull { it.size ?: 0L } ?: 0L) + 8_388_608L
+    val largest = files.maxOfOrNull { it.size ?: 0L } ?: 0L
+    val enough = space >= SpaceBudget.required(largest,if (folder == DEFAULT_FOLDER) total else 0L,
+        if (small) largest else 0L)
     if (location) Location(jobs.storage) { location = false }
     else AlertDialog(onDismissRequest = { if (!submitting) cancel() }, title = { Text("确认下载 · ${groups.size} 组") },
         text = {
@@ -99,7 +101,7 @@ fun DownloadSheet(app: AppContainer, groups: List<Group>, cancel: () -> Unit, ac
                     Text(if (exclude) "已排除 $excluded 项" else "仅保留 JPEG，排除 $excluded 项")
                 }
                 TextButton({ location = true }) { Text(folder.ifEmpty { "选择保存位置" }) }
-                Text("已知 ${size(total)}" + if (unknown > 0) "，另 $unknown 个大小未知" else "")
+                Text("已选 ${files.size} 个文件 · 已知 ${size(total)}" + if (unknown > 0) "，另 $unknown 个大小未知" else "")
                 TextButton({ show = !show }) { Text(if (show) "收起" else "查看文件清单") }
                 if (show) Text(files.joinToString("\n") { it.directory + "/" + it.name })
                 if (!writable) Text("请重新选择可读写的保存位置")
@@ -124,13 +126,14 @@ fun DownloadSheet(app: AppContainer, groups: List<Group>, cancel: () -> Unit, ac
 }
 
 @Composable
-fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: () -> Unit) {
+fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, chrome: (Boolean) -> Unit = {}, onContinue: () -> Unit) {
     val jobs = app.transfers
     val rows by jobs.tasks.collectAsStateWithLifecycle()
     val rate by jobs.rate.collectAsStateWithLifecycle()
     val progress by jobs.progress.collectAsStateWithLifecycle()
     val folder by jobs.storage.folder.collectAsStateWithLifecycle()
     val small by jobs.defaultSmall.collectAsStateWithLifecycle()
+    val warning by app.history.warning.collectAsStateWithLifecycle()
     val notice by jobs.message.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var askNotifications by remember {
@@ -166,6 +169,10 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
         jobs.focus.value = null
     }
     val task = rows.find { it.taskId == id }
+    DisposableEffect(task != null) {
+        chrome(task != null)
+        onDispose { chrome(false) }
+    }
     if (task != null) {
         BackHandler { id = null }
         TaskDetail(app, task, edit, progress?.takeIf { it.first == id }?.second ?: task.bytes) { id = null }
@@ -194,6 +201,7 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
                     notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 }) { Text("允许显示后台传输进度") }
                 if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
+                if (warning.isNotEmpty()) Text(warning)
                 if (rows.isNotEmpty()) TextButton(onContinue, Modifier.testTag("T01.continue")) { Text("去相册选片") }
                 if (rows.isEmpty()) {
                     StatePanel(ImageVector.vectorResource(R.drawable.ic_transfer), stringResource(R.string.transfer_title),
@@ -216,8 +224,8 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
                 Text(full.groupingBy { it.phase.label }.eachCount().entries.joinToString(" · ") { "${it.key} ${it.value}" },
                     style = MaterialTheme.typography.labelLarge)
                 if (!history && list.any { !it.source.key.startsWith("local:") && it.phase != Phase.NeedsReview }) Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton({ scope.launch { jobs.pause(key, !paused); if (paused) app.runTransfers() } }, Modifier.testTag("T01.pause")) {
-                        Text(if (paused) "继续" else "当前文件完成后暂停")
+                    PauseAction(paused) { value ->
+                        scope.launch { jobs.pause(key,value); if (!value) app.runTransfers() }
                     }
                     TextButton({ cancelBatch = key }) { Text("取消本批") }
                 }
@@ -227,6 +235,16 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
             }
         }
     }
+}
+
+@Composable fun PauseAction(paused: Boolean, change: (Boolean) -> Unit) {
+    TextButton({ change(!paused) },Modifier.testTag("T01.pause")) {
+        Text(if (paused) "继续" else "当前文件完成后暂停")
+    }
+}
+
+@Composable fun AuthorizeAction(select: () -> Unit) {
+    TextButton(select,Modifier.testTag("T03.authorize")) { Text("重新授权") }
 }
 
 @Composable fun TaskRow(t: TransferTask, count: Long, rate: Long = 0L, click: () -> Unit) {
@@ -253,7 +271,7 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
     val context = LocalContext.current
     val jobs = app.transfers
     var missing by remember { mutableStateOf(false) }
-    var saveCopy by remember { mutableStateOf(false) }
+    var saveCopy by remember(t.taskId,t.attempt) { mutableStateOf(false) }
     var reselect by remember { mutableStateOf(false) }
     var approval by remember { mutableStateOf(false) }
     var destination by remember { mutableStateOf(t.destination) }
@@ -278,6 +296,57 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
                 close()
             }
         }) { Text("确认") } })
+    var discard by remember(t.taskId,t.attempt) { mutableStateOf(false) }
+    if (discard && t.unverifiedSource()) AlertDialog(
+        onDismissRequest = { discard = false },
+        title = { Text("放弃未完成的下载？") },
+        text = { Text("只清理本次下载的私有暂存，不影响相机原件。之后可从相册重新下载。") },
+        dismissButton = { TextButton({ discard = false }) { Text("保留暂存") } },
+        confirmButton = { TextButton({
+            discard = false
+            app.scope.launch {
+                jobs.message.value = runCatching { jobs.discardSource(t) }.fold(
+                    onSuccess = { if (it) "已取消，可从相册重新下载" else "任务已变化，请重新查看" },
+                    onFailure = { "清理未确认，请重新查看任务" })
+            }
+            close()
+        },Modifier.testTag("T03.discard.confirm")) { Text("确认放弃") } })
+    var choosing by remember(t.taskId,t.attempt) { mutableStateOf(false) }
+    if (choosing) {
+        val choices by produceState<List<MediaEntry>?>(null,t.taskId,t.attempt) {
+            value = try { jobs.choices(t) } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+        }
+        var chosen by remember { mutableStateOf<MediaEntry?>(null) }
+        AlertDialog(onDismissRequest = { choosing = false }, title = { Text("重新选择来源") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("原文件 ${t.source.directory}/${t.source.name} · ${size(t.source.size)}")
+                    Text("无法证明是原件。确认后用所选文件从头下载，保留批次暂停设置。")
+                    if (choices == null) Text("正在读取相机目录…")
+                    else if (choices.isNullOrEmpty()) Text("未找到同名候选。请连接原相机，或取消旧任务后从相册选片。")
+                    LazyColumn(Modifier.height(192.dp)) {
+                        items(choices.orEmpty(),key = { it.key }) { file ->
+                            TextButton({ chosen = file }) {
+                                Text((if (chosen == file) "✓ " else "") +
+                                    "卡 ${file.storage} · ${file.directory}/${file.name} · ${file.stamp} · ${size(file.size)} · #${file.handle}")
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = { TextButton({ choosing = false }) { Text("取消") } },
+            confirmButton = { TextButton({
+                val file = chosen ?: return@TextButton
+                choosing = false
+                app.scope.launch {
+                    if (runCatching { jobs.reselect(t,file) }.getOrDefault(false)) {
+                        if (!t.pauseRequested) app.runTransfers()
+                    } else jobs.message.value = "来源或任务已变化，或已有重复任务，请重新核对"
+                }
+                close()
+            },enabled = chosen != null) { Text("确认更换并从头下载") } })
+    }
     if (saveCopy) AlertDialog(onDismissRequest = { saveCopy = false },
         title = { Text("另存一份已校验的副本？") },
         text = { Text("原目标保持不动，可能产生重复文件。新位置为 " + jobs.storage.folder.value) },
@@ -310,10 +379,14 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.onFailure { missing = true }
             }) { Text(if (missing) "本地文件已不可用" else "打开文件") }
             Phase.NeedsReview -> {
-                TextButton({ scope.launch(Dispatchers.IO) { jobs.reconcile(t) } }) { Text("重新核对") }
-                if (t.outputHash != null) TextButton({ saveCopy = true }) { Text("另存新副本") }
+                if (t.unverifiedSource()) {
+                    Text("无法确认原件完整长度，文件尚未发布。")
+                    TextButton({ discard = true },Modifier.testTag("T03.discard")) { Text("放弃本次下载") }
+                } else if (t.uri == null) Text("无法确认原目标位置，保留原记录。")
+                else TextButton({ scope.launch(Dispatchers.IO) { jobs.reconcile(t) } }) { Text("重新核对") }
+                if (t.outputHash != null && t.outputSize != null) TextButton({ saveCopy = true }) { Text("另存新副本") }
             }
-            Phase.WaitingPermission -> TextButton({ reselect = true }) { Text("重新授权") }
+            Phase.WaitingPermission -> AuthorizeAction { reselect = true }
             Phase.Failed, Phase.WaitingDevice -> TextButton({
                 scope.launch {
                     runCatching { jobs.retry(t) }.onFailure { jobs.message.value = "无法核对原文件，请重新连接" }
@@ -322,6 +395,12 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
                 }
             }) { Text("从头重试") }
             else -> Unit
+        }
+        if (t.phase in setOf(Phase.WaitingDevice,Phase.Failed) && !t.source.key.startsWith("local:")) {
+            val session by app.sessions.state.collectAsStateWithLifecycle()
+            val ready = session as? local.z30.assistant.camera.SessionState.Ready
+            if (ready != null && ready.device.epoch.toString() != t.source.epoch)
+                TextButton({ choosing = true },Modifier.testTag("T03.reselect")) { Text("重新选择来源") }
         }
         if (!t.phase.terminal() && t.phase !in setOf(Phase.Publishing, Phase.NeedsReview))
             TextButton({ scope.launch { jobs.cancelOne(t) } }) { Text("取消此项") }

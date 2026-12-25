@@ -19,6 +19,29 @@ class RemoteFlowTest {
 
     @After fun close() { runBlocking { app.sessions.close() } }
 
+    @Test fun notificationExitReleasesRemoteWithoutTriggeringShutter() {
+        node("C01.mock").performScrollTo().performClick()
+        node("C03.remote").performScrollTo().performClick()
+        rule.waitUntil(10000) {
+            rule.onAllNodes(hasTestTag("C04.shutter") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        val container = app
+        val card = (container.sessions.state.value as SessionState.Ready).device.storage.single()
+        val before = runBlocking { container.sessions.handles(card,HandleScope.All) }
+        rule.runOnIdle { container.openTransfer.value = true }
+        node("T01").assertIsDisplayed()
+        rule.waitForIdle()
+        runBlocking {
+            val next = Any()
+            container.transfers.reserveRemote(next)
+            try {
+                Assert.assertEquals(before,container.sessions.handles(card,HandleScope.All))
+            } finally {
+                container.transfers.releaseRemote(next)
+            }
+        }
+    }
+
     @Test fun u02RotationAndRapidTapsDoNotRepeatShot() {
         node("C01.mock").performScrollTo().performClick()
         node("C03.remote").performScrollTo().performClick()

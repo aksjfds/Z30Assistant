@@ -17,7 +17,7 @@ private val photo = MediaEntry("jpeg","preview",null,1,1,"DCIM","DSC_0123.JPG","
 @LayoutMatrix
 @Composable private fun SelectedPair() {
     CameraTheme {
-        Tile(null, Group(listOf(photo, photo.copy(key = "nef", kind = Kind.NEF))), false, 2, true, 1, {}, {})
+        Tile(null, Group(listOf(photo, photo.copy(key = "nef", kind = Kind.NEF))), false, 2, true, 1, {}, click = {})
     }
 }
 

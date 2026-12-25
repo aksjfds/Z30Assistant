@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.*
 import kotlinx.coroutines.*
 import local.z30.assistant.edit.*
 import kotlin.math.*
@@ -56,7 +57,10 @@ import kotlin.math.*
             if (r.style.isNotEmpty()) {
                 Text("${vm.styles.label(r.style)} · 强度 ${r.strength}%")
                 Slider(r.strength.toFloat(),{ vm.draft = vm.recipe.copy(strength = it.roundToInt()) },
-                    valueRange = 0f..100f,onValueChangeFinished = { vm.draft?.let(vm::commit) })
+                    modifier = Modifier.semantics {
+                        contentDescription = "滤镜强度"
+                        stateDescription = "${r.strength}%"
+                    },valueRange = 0f..100f,onValueChangeFinished = { vm.draft?.let(vm::commit) })
             }
         }
     } else {

@@ -9,6 +9,14 @@ class QueuePolicyTest {
         Kind.JPEG,16,20,32,false,"card:content",0x3801)
     private val task = TransferTask.create("batch", 0, source, "old", false)
 
+    @Test fun spaceChecksSaturateAndOnlyRecognizeDiskErrors() {
+        assertEquals(Long.MAX_VALUE,SpaceBudget.required(Long.MAX_VALUE,12))
+        assertEquals(SpaceBudget.RESERVE + 90,SpaceBudget.required(10,50,30))
+        assertFalse(java.io.IOException("camera unplugged").isStorageFull())
+        assertFalse(SecurityException("ENOSPC").isStorageFull())
+        assertTrue(java.io.IOException("No space left on device").isStorageFull())
+    }
+
     @Test fun r09NotificationDenialAndLocalExportsStayIsolated() {
         assertFalse(QueuePolicy.canNotify(33,false))
         assertTrue(QueuePolicy.canNotify(32,false))
@@ -60,5 +68,15 @@ class QueuePolicyTest {
         assertEquals(1050L, speed.sample(5500))
         now = 11000
         assertEquals(0L, speed.sample(5750))
+    }
+
+    @Test fun uncertainCandidatesNeedManualConfirmation() {
+        val old = source.copy(fingerprint = null)
+        val next = old.copy(epoch = "new",storage = 2,handle = 9)
+        assertNull(QueuePolicy.rematch(old,listOf(next)))
+        assertTrue(QueuePolicy.candidate(old,next))
+        assertFalse(QueuePolicy.candidate(old,next.copy(device = "other")))
+        assertFalse(QueuePolicy.candidate(old,next.copy(name = "different")))
+        assertNull(QueuePolicy.rematch(source,listOf(source,source.copy(handle = 7))))
     }
 }

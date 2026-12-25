@@ -41,11 +41,12 @@ class ShootModel(val app: AppContainer, private val remote: Boolean) : ViewModel
         result = ""
         progress = Progress()
         val resume = pending
+        val reservation = Any()
         operation = viewModelScope.launch {
             try {
                 if (!remote) {
                     progress = Progress("等待当前传输完成")
-                    queue.reserveRemote()
+                    queue.reserveRemote(reservation)
                 }
                 val d = if (initial.backend == Backend.Mtp) app.sessions.switchUsb(initial.epoch) else initial
                 check(d.backend != Backend.Mtp) { "USB 控制不可用，已恢复只读连接" }
@@ -87,8 +88,7 @@ class ShootModel(val app: AppContainer, private val remote: Boolean) : ViewModel
             } finally {
                 if (app.shots.needsReview) result += " · 已停止后续拍摄，当前曝光可能仍会完成"
                 warning = null
-                if (!remote) {
-                    queue.releaseRemote()
+                if (!remote && queue.releaseRemote(reservation)) {
                     if (resume && queue.visible && !result.startsWith("已退到后台") && app.sessions.state.value is SessionState.Ready)
                         app.runTransfers()
                 }

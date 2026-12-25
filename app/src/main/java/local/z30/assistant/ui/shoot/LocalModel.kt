@@ -118,6 +118,9 @@ class LocalModel(val app: AppContainer,val tool: Tool,val resolver: ContentResol
             try {
                 withContext(Dispatchers.IO) {
                     check(app.transfers.storage.writable(location)) { "保存目录不可写，请重新选择" }
+                    val estimate = if (movie) bitrate(target).toLong()*list.size/80
+                        else target.width.toLong()*target.height*3
+                    SpaceBudget.checkOutput(cache,estimate,location)
                     val temp = File.createTempFile("z30-render-", ".part",cache)
                     try {
                         val codec = if (movie) checkNotNull(codecs[target]) else null
@@ -134,7 +137,12 @@ class LocalModel(val app: AppContainer,val tool: Tool,val resolver: ContentResol
                 throw e
             } catch (_: SecurityException) { result = "文件或目录权限已失效，请重新选择" }
             catch (_: OutOfMemoryError) { result = "内存不足，请选择较小尺寸" }
-            catch (e: Exception) { result = "合成失败 · ${e.message ?: "请检查空间和编码器"}" }
+            catch (e: Exception) {
+                if (e.isStorageFull()) {
+                    result = "存储空间不足，请释放空间并核对传输记录后再试"
+                    app.transfers.pauseForSpace()
+                } else result = "合成失败 · ${e.message ?: "请检查空间和编码器"}"
+            }
             finally {
                 if (saved) {
                     success = true

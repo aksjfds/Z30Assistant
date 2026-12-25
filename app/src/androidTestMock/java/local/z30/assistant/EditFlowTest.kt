@@ -72,19 +72,31 @@ class EditFlowTest {
         val partial = runBlocking {
             runBatch(batch,{}) {
                 if (it == items[1]) error("broken")
-                it.copy(status = Outcome.Done,uri = "content://output/${it.id}")
+                it.copy(status = Outcome.Done,uri = "content://output/${it.id}",actual = it.source.name)
             }
         }
-        rule.setContent { CameraTheme { ExportResults(partial,Modifier.fillMaxSize()) } }
+        var count = 0
+        var done = partial
+        rule.setContent {
+            CameraTheme {
+                androidx.compose.foundation.layout.Column {
+                    RetryFailed(partial) { retry ->
+                        done = runBlocking {
+                            runBatch(retry,{}) {
+                                count++
+                                it.copy(status = Outcome.Done,uri = "content://output/new",actual = "new.jpg")
+                            }
+                        }
+                    }
+                    ExportResults(partial,Modifier.fillMaxSize())
+                }
+            }
+        }
         rule.onNodeWithText("成功 2").assertExists()
         rule.onNodeWithText("失败 1").assertExists()
-        var count = 0
-        val done = runBlocking {
-            runBatch(partial.retry(Outcome.Failed),{}) {
-                count++
-                it.copy(status = Outcome.Done,uri = "content://output/new")
-            }
-        }
+        rule.onNodeWithTag("E06.retry").performClick()
+        rule.waitForIdle()
+        assertTrue(done.complete)
         assertEquals(1,count)
         assertEquals(partial.items[0],done.items[0])
         assertEquals(partial.items[2],done.items[2])
@@ -116,18 +128,73 @@ class EditFlowTest {
         val out = File.createTempFile("result-",".jpg",context.cacheDir)
         try {
             val bmp = Bitmap.createBitmap(480,320,Bitmap.Config.ARGB_8888)
+            for (y in 0 until bmp.height) for (x in 0 until bmp.width)
+                bmp.setPixel(x,y,android.graphics.Color.rgb(x*240/480,y*240/320,40))
+            val swap = buildString {
+                appendLine("LUT_3D_SIZE 2")
+                for (b in 0..1) for (g in 0..1) for (r in 0..1) appendLine("$b $g $r")
+            }
+            val cube = CubeReader.read(swap.byteInputStream())
             input.outputStream().use { assertTrue(bmp.compress(Bitmap.CompressFormat.JPEG,95,it)) }
             bmp.recycle()
             val hash = input.inputStream().sha()
             for (code in 1..8) {
                 val s = source.copy(direction = code,size = source.size.swap(if (code >= 5) 1 else 0))
-                val r = EditRecipe(geometry = Geometry(1,Crop(.25,0.0,1.0,.5)))
-                encode(input,s,r,null,1,out) {}
+                val r = EditRecipe(geometry = Geometry(1,Crop(.25,0.0,1.0,.5)),style = "swap")
+                encode(input,s,r,cube,1,out) {}
                 val decoded = checkNotNull(android.graphics.BitmapFactory.decodeFile(out.path))
                 assertEquals(r.geometry.bounds(s.size).size,Dimensions(decoded.width,decoded.height))
+                // Independent inverse mapping: undo crop, clockwise turn and EXIF.
+                for ((x,y) in listOf(.2 to .3,.8 to .7)) {
+                    val u = y*.5
+                    val v = 1.0-(.25+x*.75)
+                    val (sx,sy) = when (code) {
+                        1 -> u to v
+                        2 -> 1-u to v
+                        3 -> 1-u to 1-v
+                        4 -> u to 1-v
+                        5 -> v to u
+                        6 -> v to 1-u
+                        7 -> 1-v to 1-u
+                        else -> 1-v to u
+                    }
+                    val pixel = decoded.getPixel((decoded.width*x).toInt(),(decoded.height*y).toInt())
+                    assertEquals(40.0,android.graphics.Color.red(pixel).toDouble(),12.0)
+                    assertEquals(sy*240,android.graphics.Color.green(pixel).toDouble(),12.0)
+                    assertEquals(sx*240,android.graphics.Color.blue(pixel).toDouble(),12.0)
+                }
                 decoded.recycle()
                 assertEquals(hash,input.inputStream().sha())
             }
         } finally { input.delete(); out.delete() }
+    }
+
+    @Test fun r10LutOriginalPressRestoresEffectWithSameCrop() {
+        val token = UUID.randomUUID().toString()
+        val data = "# $token\nLUT_3D_SIZE 2\n"+"0 0 1\n".repeat(8)
+        val key = Styles(context).addCube(token,data.byteInputStream())
+        try {
+            val r = EditRecipe(style = key,geometry = Geometry(1,Crop(.25,0.0,1.0,.5)))
+            val vm = rule.runOnUiThread {
+                EditModel((context as Z30Application).container,context).apply {
+                    sample = source
+                    base = Bitmap.createBitmap(480,320,Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+                    commit(r)
+                }
+            }
+            val frames = runBlocking { vm.preview(checkNotNull(vm.base),r) }
+            assertEquals(android.graphics.Color.RED,frames.first.getPixel(5,5))
+            assertEquals(android.graphics.Color.BLUE,frames.second.getPixel(5,5))
+            assertEquals(frames.first.width,frames.second.width)
+            assertEquals(frames.first.height,frames.second.height)
+            rule.setContent { CameraTheme { Editor(vm,{},{}) } }
+            rule.onNodeWithTag("E02.original").performTouchInput { down(center); advanceEventTime(200) }
+            rule.runOnIdle { assertTrue(vm.original) }
+            rule.onNodeWithTag("E02.original").performTouchInput { up() }
+            rule.runOnIdle { assertFalse(vm.original); assertEquals(r,vm.recipe) }
+        } finally {
+            File(context.filesDir,"luts/$key").delete()
+            context.getSharedPreferences("photo-styles",0).edit().remove("lut:$key").apply()
+        }
     }
 }

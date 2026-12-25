@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import local.z30.assistant.edit.*
@@ -67,6 +68,7 @@ import kotlin.math.*
         }
         val number = (if (n > 0) "+" else "")+if (i == 0) "${n/10.0} EV" else n.toString()
         Text("${names[choice]}  $number",Modifier.align(Alignment.CenterHorizontally)
+            .heightIn(min = 48.dp).semantics { onClick("输入数值") { dialog = true; true } }
             .pointerInput(i) { detectTapGestures(onTap = { dialog = true },onDoubleTap = { set(0) }) }.padding(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton({ set(n-1) }) { Text(when (i) { 6 -> "冷 −"; 7 -> "绿 −"; else -> "−" }) }
@@ -77,7 +79,10 @@ import kotlin.math.*
                     Spacer(Modifier.fillMaxWidth().height(10.dp).background(Brush.horizontalGradient(colors)))
                 }
                 Slider(n.toFloat(),{ vm.draft = vm.recipe.value(i,it.roundToInt()) },
-                    Modifier.fillMaxWidth().testTag("E03.slider"),valueRange = -limit.toFloat()..limit.toFloat(),
+                    Modifier.fillMaxWidth().testTag("E03.slider").semantics {
+                        contentDescription = names[choice]
+                        stateDescription = number
+                    },valueRange = -limit.toFloat()..limit.toFloat(),
                     colors = if (tab == 1) SliderDefaults.colors(activeTrackColor = Color.Transparent,
                         inactiveTrackColor = Color.Transparent) else SliderDefaults.colors(),
                     onValueChangeFinished = { vm.draft?.let(vm::commit) })

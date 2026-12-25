@@ -6,9 +6,6 @@ import local.z30.assistant.catalog.*
 import local.z30.assistant.transfer.*
 import android.os.SystemClock
 import androidx.room.Room
-import local.z30.assistant.camera.ConnectionHistory
-import local.z30.assistant.camera.model.Backend
-import local.z30.assistant.camera.model.DeviceCaps
 import local.z30.assistant.camera.CameraFactory
 import local.z30.assistant.camera.CameraSessionManager
 import local.z30.assistant.data.AppDb
@@ -25,23 +22,13 @@ class AppContainer(context: Context) {
         override fun wallMillis() = System.currentTimeMillis()
     }
     val program = local.z30.assistant.shoot.Program(clock, audio)
-    private val history = object : ConnectionHistory {
-        private val prefs = app.getSharedPreferences("last_camera", Context.MODE_PRIVATE)
-        override val lastMethod: Backend?
-            get() = Backend.entries.find { it.name == prefs.getString("method", null) }
-
-        override val identityDigest get() = prefs.getString("identity", null)
-
-        override fun remember(device: DeviceCaps) {
-            prefs.edit().putString("method", device.backend.name)
-                .putString("identity", device.identityDigest).apply()
-        }
-    }
+    val history = local.z30.assistant.data.UserPreferences(app,scope,
+        if (android.os.Build.VERSION.SDK_INT >= 29) DEFAULT_FOLDER else "")
     val sessions = CameraSessionManager(CameraFactory.create(app), history = history, now = clock::monotonicMillis)
     val remoteSummary = kotlinx.coroutines.flow.MutableStateFlow<Pair<java.util.UUID,List<local.z30.assistant.camera.model.PropertyDescriptor>>?>(null)
     val shots = local.z30.assistant.camera.ShotCoordinator(sessions)
     val openTransfer = kotlinx.coroutines.flow.MutableStateFlow(false)
-    val transfers by lazy { QueueRunner(database.tasks(), sessions, Storage(app), scope) }
+    val transfers by lazy { QueueRunner(database.tasks(), sessions, Storage(app,history), scope) }
     val catalog by lazy { CatalogRepository(sessions, database.catalog()) }
     val thumbs by lazy { ThumbnailStore(app.cacheDir.resolve("thumbs"), sessions) }
     fun runTransfers() = PlatformBindings.runTransfers(app, transfers)

@@ -70,7 +70,10 @@ def verify_evidence():
                 f"{flavor}: JVM failures")
         passed = {c.get("classname", "").split(".")[-1] for c in cases if c.find("skipped") is None}
         required = {"FrameVectorTest", "TransferRecoveryTest", "ColorMathTest", "ProgramTest",
+                    "PairResolverTest", "QueuePolicyTest", "ExportQueueTest",
                     "RemoteWorkflowTest" if flavor == "Mock" else "RealBindingsTest"}
+        if flavor == "Mock":
+            required.add("QueueRunnerTest")
         require(required <= passed, f"{flavor}: missing passing JVM classes {required - passed}")
     schemas = list(Path("app/schemas").rglob("local.z30.assistant.data.AppDb/1.json"))
     require(schemas, "Room AppDb v1 schema missing")

@@ -11,7 +11,8 @@ import local.z30.assistant.camera.model.*
 import local.z30.assistant.catalog.*
 import local.z30.assistant.transfer.*
 import local.z30.assistant.ui.theme.CameraTheme
-import local.z30.assistant.ui.transfer.TaskRow
+import local.z30.assistant.ui.transfer.*
+import androidx.compose.ui.semantics.SemanticsProperties
 import org.junit.*
 import org.junit.Assert.*
 
@@ -37,11 +38,28 @@ class AlbumFlowTest {
         rule.onNodeWithText("查看文件清单").performScrollTo().performClick()
         rule.onNodeWithText("SAMPLE_1400.NEF", substring = true).assertExists()
         rule.onNodeWithText(".JPG", substring = true).assertDoesNotExist()
+        rule.activityRule.scenario.recreate()
+        node("T02").assertExists()
+        rule.onNodeWithText("SAMPLE_1400.NEF",substring = true).assertExists()
+        rule.onNodeWithText(".JPG",substring = true).assertDoesNotExist()
         rule.onAllNodesWithText("取消").onLast().performClick()
         node("A01.file.1999").performClick()
         rule.onNodeWithText("对比").performScrollTo().performClick()
         node("A04").assertIsDisplayed()
+        val description = SemanticsProperties.StateDescription
+        rule.waitUntil(10000) {
+            rule.onAllNodesWithContentDescription("SAMPLE_1400.NEF").fetchSemanticsNodes().isNotEmpty()
+        }
+        node("A04.pane.0").performTouchInput { doubleClick() }
+        val enlarged = SemanticsMatcher.expectValue(description,"缩放 2.0，偏移 0.0，0.0")
+        node("A04.pane.0").assert(enlarged)
+        node("A04.pane.1").assert(enlarged)
+        rule.activityRule.scenario.recreate()
+        node("A04.pane.1").assert(enlarged)
         rule.onNodeWithText("复位").performClick()
+        val reset = SemanticsMatcher.expectValue(description,"缩放 1.0，偏移 0.0，0.0")
+        node("A04.pane.0").assert(reset)
+        node("A04.pane.1").assert(reset)
         rule.onNodeWithText("完成").performClick()
         rule.onNodeWithText("下载所选 2 组").assertExists()
     }
@@ -80,6 +98,24 @@ class AlbumFlowTest {
         assertEquals(before, runBlocking { app.sessions.info(ref) })
     }
 
+    @Test fun cachedThumbnailRepairsOnceOnlineAndIsReusableOffline() {
+        album("JPEG")
+        val container = app
+        val entry = container.catalog.state.value.files.first { it.kind == Kind.JPEG }
+        val dir = java.io.File(rule.activity.cacheDir,java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+        try {
+            val corrupt = dir.resolve(entry.thumbKey()+".1").apply { writeText("damaged") }
+            runBlocking {
+                val store = ThumbnailStore(dir,container.sessions)
+                assertNull(store.load(entry,false))
+                assertFalse(corrupt.exists())
+                corrupt.writeText("damaged")
+                assertNotNull(store.load(entry,true))
+                assertNotNull(ThumbnailStore(dir,container.sessions).load(entry,false))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun imageRegionCompressionAndCleanup() {
         val files = PreviewFiles(rule.activity.cacheDir)
         val source = files.newFile()
@@ -109,15 +145,29 @@ class PendingTransferUiTest {
         val source = MediaEntry("item","id","camera",1,1,"DCIM","IMG.JPG","20250101",
             Kind.JPEG,100,7,9,false,null,0x3801)
         val item = TransferTask.create("batch",0,source,"folder",false)
+        val row = androidx.compose.runtime.mutableStateOf(item.next(Phase.Copying))
         rule.setContent {
             CameraTheme {
                 androidx.compose.foundation.layout.Column {
-                    TaskRow(item.copy(pauseRequested = true, phase = Phase.Copying), 50) {}
+                    PauseAction(row.value.pauseRequested) { row.value = row.value.copy(pauseRequested = it) }
+                    if (row.value.phase == Phase.WaitingPermission) AuthorizeAction {
+                        row.value = QueuePolicy.relocate(row.value,"restored")
+                    }
+                    TaskRow(row.value, 50) {}
                     TaskRow(item.next(Phase.NeedsReview), 100) {}
                 }
             }
         }
+        rule.onNodeWithTag("T01.pause").performClick()
         rule.onNodeWithText("本文件完成后将暂停").assertExists()
+        rule.runOnIdle { row.value = row.value.next(Phase.WaitingPermission) }
+        rule.onNodeWithTag("T03.authorize").performClick()
+        rule.runOnIdle {
+            assertEquals(Phase.Paused,row.value.phase)
+            assertEquals("restored",row.value.destination)
+            assertTrue(row.value.pauseRequested)
+            assertEquals(2,row.value.attempt)
+        }
         rule.onNodeWithText("未计为成功", substring = true).assertExists()
         rule.onNodeWithText("已保存", substring = true).assertDoesNotExist()
     }

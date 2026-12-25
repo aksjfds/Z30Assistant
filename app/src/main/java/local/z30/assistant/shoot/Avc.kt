@@ -12,7 +12,7 @@ import kotlinx.coroutines.ensureActive
 
 private const val AVC = "video/avc"
 private const val SURFACE = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
-private fun bitrate(size: Size) = if (size.height == 1080) 8000000 else 4000000
+internal fun bitrate(size: Size) = if (size.height == 1080) 8000000 else 4000000
 
 fun encoders(): Map<Size,String> {
     val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder }

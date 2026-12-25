@@ -54,7 +54,8 @@ data class RemoteFile(
     val captureTimeRaw: String?,
     val fingerprint: String?,
     val groupKey: String?,
-    val parent: UInt = 0u
+    val parent: UInt = 0u,
+    val modifiedRaw: String? = null
 ) {
     init { require(size == null || size >= 0) }
 }

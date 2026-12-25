@@ -12,6 +12,20 @@ class ExportQueueTest {
         Item(Source("content://sample/$it","$it.nef","hash$it",Dimensions(4000,3000).swap(it),it%8+1,true,false))
     },EditRecipe().value(2,20),"hash0",false,false,"album",1)
 
+    @Test fun fullDiskStopsBatchBeforeNextItem() = runTest {
+        val original = batch(3)
+        var calls = 0
+        val result = runBatch(original,{}) {
+            if (++calls == 2) throw java.io.IOException("ENOSPC")
+            it.copy(status = Outcome.Done,uri = "saved")
+        }
+        assertEquals(2,calls)
+        assertEquals("saved",result.items.first().uri)
+        assertEquals(Outcome.Waiting,result.items[1].status)
+        assertTrue(result.items[1].reason.contains("空间"))
+        assertEquals(original.items.last(),result.items.last())
+    }
+
     @Test fun copiesUseNewNames() {
         val input = batch(1).items.single().source
         assertEquals("0_preview.jpg",input.output(true))
@@ -66,5 +80,36 @@ class ExportQueueTest {
         assertTrue(feasible(original.size,1L shl 20).isEmpty())
         val choices = feasible(original.size,64L shl 20)
         assertTrue(1 !in choices && 2 in choices)
+    }
+
+    @Test fun smallerRetryPersistsOnlyMemoryFailures() = runTest {
+        val start = batch(3)
+        val partial = runBatch(start,{}) {
+            if (it == start.items[1]) throw OutOfMemoryError()
+            it.copy(status = Outcome.Done,uri = it.id)
+        }
+        val next = partial.resizeFailed(2)
+        val restored = Json.decodeFromString<Batch>(Json.encodeToString(next))
+        assertEquals(2,restored.items[1].scaleOverride)
+        assertEquals(Outcome.Waiting,restored.items[1].status)
+        assertEquals(partial.items.first(),restored.items.first())
+        assertEquals(partial.items.last(),restored.items.last())
+        assertTrue(runCatching { partial.resizeFailed(0) }.isFailure)
+    }
+
+    @Test fun retryDoesNotResumeUnrelatedWaitingItems() = runTest {
+        val start = batch(3)
+        val failed = start.items[1].copy(status = Outcome.Failed,memoryFailure = true)
+        val mixed = start.copy(items = listOf(start.items[0],failed,start.items[2]))
+        assertTrue(mixed.smaller(1024L).isEmpty())
+        assertTrue(2 in mixed.smaller(64L shl 20))
+        val calls = mutableListOf<String>()
+        val end = runBatch(mixed.resizeFailed(2),{}) {
+            calls += it.id
+            it.copy(status = Outcome.Done)
+        }
+        assertEquals(listOf(failed.id),calls)
+        assertEquals(Outcome.Waiting,end.items.first().status)
+        assertEquals(Outcome.Waiting,end.items.last().status)
     }
 }

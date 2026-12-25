@@ -112,9 +112,11 @@ fun feasible(size: Dimensions,remaining: Long): List<Int> = generateSequence(1) 
 fun remaining() = Runtime.getRuntime().run { maxMemory()-totalMemory()+freeMemory() }
 
 @Suppress("DEPRECATION")
+class InsufficientMemory : IllegalStateException("剩余内存不足，请改选较小尺寸")
+
 fun encode(input: File,s: Source,r: EditRecipe,cube: CubeReader?,factor: Int,out: File,active: () -> Unit) {
     val bounds = r.geometry.bounds(s.size)
-    check(factor in feasible(bounds.size,remaining())) { "剩余内存不足，请改选较小尺寸" }
+    if (factor !in feasible(bounds.size,remaining())) throw InsufficientMemory()
     val d = bounds.size.scaled(factor)
     val result = Bitmap.createBitmap(d.w,d.h,Bitmap.Config.ARGB_8888)
     try {

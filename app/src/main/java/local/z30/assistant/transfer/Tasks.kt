@@ -26,6 +26,11 @@ data class TransferTask(
     val inputHash: String? = null, val outputHash: String? = null, val verification: String = "",
     val reason: String = "", val created: Long = System.currentTimeMillis(), val updated: Long = created
 ) {
+    // Publishing always persists the output digest and size before creating any public target.
+    fun unverifiedSource() = phase == Phase.NeedsReview && !source.key.startsWith("local:") &&
+        source.size == null && inputHash != null && bytes > 0 && uri == null &&
+        outputHash == null && outputSize == null && activeKey == uniqueKey()
+
     fun filename() = if (small) source.name.substringBeforeLast('.') + "_small.jpg" else source.name
     fun recipe() = if (small) "jpeg-2048-q85-v1" else "original"
     fun uniqueKey() = listOf(source.ratingKey(), destination, recipe()).joinToString("") { "${it.length}:$it" }

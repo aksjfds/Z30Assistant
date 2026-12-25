@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -25,18 +27,24 @@ import local.z30.assistant.ui.transfer.DownloadSheet
 class AlbumSelection : androidx.lifecycle.ViewModel() {
     var keys by mutableStateOf(arrayListOf<String>())
     var active by mutableStateOf(false)
+    var detail by mutableStateOf<List<Group>>(emptyList())
+    var initial by mutableIntStateOf(0)
+    var compare by mutableStateOf(false)
+    var download by mutableStateOf<List<Group>>(emptyList())
 }
 
 @Composable
-fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContinue: () -> Unit) {
+fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, chrome: (Boolean) -> Unit = {}, onContinue: () -> Unit) {
     if (app == null) { EmptyAlbum(onContinue); return }
     val catalog = app.catalog
     LaunchedEffect(app) { withContext(Dispatchers.IO) { catalog.observe() } }
     val state by catalog.state.collectAsStateWithLifecycle()
-    val ratings by remember(app) { app.database.ratings().observe() }.collectAsStateWithLifecycle(emptyList())
+    val ratings by remember(app) { app.database.ratings().observe() }
+        .collectAsStateWithLifecycle(initialValue = null)
     val tasks by app.transfers.tasks.collectAsStateWithLifecycle()
-    val saved = remember(tasks) { tasks.filter { it.uri != null && it.phase.terminal() }.map { it.source.key }.toSet() }
-    val stars = remember(ratings) { ratings.associateBy { it.fingerprint } }
+    val saved = remember(tasks) { tasks.filter { it.uri != null && it.phase.terminal() }
+        .map { it.source.ratingKey() }.toSet() }
+    val stars = remember(ratings) { ratings.orEmpty().associateBy { it.fingerprint } }
     var kind by rememberSaveable { mutableStateOf<Kind?>(null) }
     var favorite by rememberSaveable { mutableStateOf(false) }
     var minimum by rememberSaveable { mutableIntStateOf(0) }
@@ -46,30 +54,63 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContin
     val selection: AlbumSelection = androidx.lifecycle.viewmodel.compose.viewModel()
     var selected by selection::keys
     var selecting by selection::active
-    var panel by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf<List<Group>>(emptyList()) }
-    var initial by remember { mutableIntStateOf(0) }
-    var compare by remember { mutableStateOf(false) }
-    var download by remember { mutableStateOf<List<Group>>(emptyList()) }
-    val lookup = remember(groups) { groups.associateBy { it.key } }
-    val picked = selected.mapNotNull(lookup::get)
+    var panel by rememberSaveable { mutableStateOf(false) }
+    var detail by selection::detail
+    var initial by selection::initial
+    var compare by selection::compare
+    var download by selection::download
+    val visibleKeys = remember(groups) { groups.flatMap { g -> g.files.map { it.key } } }
+    val picked = remember(groups,selected) { PairResolver.selected(groups,selected) }
+    val selectedKeys = remember(selected) { selected.toSet() }
+    val numbers = remember(picked) { picked.flatMapIndexed { i,g -> g.files.map { it.key to i+1 } }.toMap() }
     fun clear() { selected = arrayListOf(); selecting = false }
-    fun toggle(key: String) {
-        selected = ArrayList(if (key in selected) selected - key else selected + key)
+    fun toggle(group: Group) {
+        val keys = group.files.map { it.key }
+        selected = ArrayList(if (keys.any { it in selectedKeys }) selected - keys.toSet() else selected + keys)
         selecting = true
     }
-    LaunchedEffect(filter, state.scanning) {
-        if (!state.scanning) selected = ArrayList(selected.filter { it in lookup })
+    LaunchedEffect(filter,visibleKeys,state.scanning,ratings != null) {
+        if (ratings == null && (filter.favorite || filter.stars > 0)) return@LaunchedEffect
+        if (state.files.isNotEmpty() || !state.scanning) selected = ArrayList(selected.intersect(visibleKeys.toSet()))
     }
-    LaunchedEffect(state.online) { if (!state.online) { clear(); download = emptyList() } }
+    val session by app.sessions.state.collectAsStateWithLifecycle()
+    val epoch = (session as? local.z30.assistant.camera.SessionState.Ready)?.device?.epoch?.toString()
+    LaunchedEffect(epoch,state.online,state.scanning,state.files) {
+        if (!state.online || epoch == null) { clear(); download = emptyList() }
+        if (epoch != null && detail.firstOrNull()?.cover?.epoch?.let { it != epoch } == true) detail = emptyList()
+        if (!state.scanning && state.online && detail.isNotEmpty()) {
+            val index = state.files.associateBy { it.key }
+            if (detail.any { g -> g.files.any { index[it.key] != it } }) detail = emptyList()
+        }
+        if (download.isNotEmpty() && (!state.scanning || download.firstOrNull()?.cover?.epoch != epoch)) {
+            val current = state.files.associateBy { it.key }
+            if (download.any { g -> g.files.any { it.epoch != epoch || current[it.key] != it } }) download = emptyList()
+        }
+    }
+    DisposableEffect(selecting,detail.isNotEmpty()) {
+        chrome(selecting || detail.isNotEmpty())
+        onDispose { chrome(false) }
+    }
     BackHandler(selecting) { clear() }
     if (state.files.isEmpty() && !state.online && state.hint != "读取目录失败，请刷新") {
         EmptyAlbum(onContinue)
         return
     }
     val grid = rememberLazyStaggeredGridState()
-    if (detail.isNotEmpty()) {
-        Viewer(app, detail, initial, compare, stars, state.online, { download = listOf(it) }) { detail = emptyList() }
+    LaunchedEffect(grid,groups,detail.isEmpty(),state.online) {
+        if (!state.online || detail.isNotEmpty()) return@LaunchedEffect
+        val positions = groups.withIndex().associate { it.value.key to it.index }
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.map { it.key } }.collectLatest { keys ->
+            val visible = keys.filterIsInstance<String>().mapNotNull { positions[it] }
+            if (visible.isEmpty()) return@collectLatest
+            val range = (visible.min()-3).coerceAtLeast(0)..(visible.max()+3).coerceAtMost(groups.lastIndex)
+            catalog.priority = range.flatMap { groups[it].files }.mapTo(hashSetOf()) { it.handle }
+            delay(180)
+            for (index in range) if (index !in visible) app.thumbs.load(groups[index].cover,true)
+        }
+    }
+    if (detail.isNotEmpty() && (epoch == null || detail.first().cover.epoch == epoch)) {
+        Viewer(app, detail, initial, compare, stars, state.online && epoch == detail.first().cover.epoch, { download = listOf(it) }) { detail = emptyList() }
     } else Column(Modifier.fillMaxSize().testTag("A01")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("相册", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -95,15 +136,15 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContin
                     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("$date  ·  ${rows.size} 组", Modifier.weight(1f))
-                        if (selecting) TextButton({ selected = ArrayList((selected + rows.map { it.key }).distinct()) },
+                        if (selecting) TextButton({ selected = ArrayList((selected + rows.flatMap { row -> row.files.map { it.key } }).distinct()) },
                             enabled = !state.scanning) { Text("当天全选") }
                     }
                 }
                 items(rows, key = { it.key }) { g ->
-                    val number = selected.indexOf(g.key) + 1
+                    val number = g.files.firstNotNullOfOrNull { numbers[it.key] } ?: 0
                     Tile(app, g, state.online, number, stars[g.cover.ratingKey()]?.favorite == true,
-                        g.files.count { it.key in saved }, { toggle(g.key) }) {
-                        if (selecting) toggle(g.key) else {
+                        g.files.count { it.ratingKey() in saved }, { toggle(g) }, stars = stars[g.cover.ratingKey()]?.stars ?: 0) {
+                        if (selecting) toggle(g) else {
                             initial = groups.indexOf(g)
                             compare = false
                             detail = groups
@@ -113,11 +154,14 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContin
             }
         }
         if (selecting) {
-            val expanded = picked.flatMap { it.expand(Kind.JPEG) }
+            val expanded = picked.flatMap { it.files }
             val unknown = expanded.count { it.size == null }
-            Text("${picked.size} 组 · ${expanded.size} 个文件 · %.1f MB".format(expanded.sumOf { it.size ?: 0L } / 1e6) +
+            val total = expanded.fold(0L) { sum,file ->
+                local.z30.assistant.transfer.SpaceBudget.add(sum,file.size ?: 0L)
+            }
+            Text("${picked.size} 组 · ${expanded.size} 个文件 · %.1f MB".format(total / 1e6) +
                 if (unknown > 0) "，另 $unknown 个大小未知" else "")
-            val keys = groups.map { it.key }
+            val keys = visibleKeys
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 TextButton({ selected = ArrayList(keys) }, enabled = !state.scanning) { Text("全选") }
                 TextButton({ selected = ArrayList(keys - selected.toSet()) }, enabled = !state.scanning) { Text("反选") }
@@ -131,7 +175,10 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContin
         }
     }
     if (panel) {
-        var draft by remember { mutableStateOf(filter) }
+        var draft by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.listSaver<Filter,Any>(
+            save = { listOf(it.kind?.name.orEmpty(),it.favorite,it.stars) },
+            restore = { values -> Filter(Kind.entries.find { it.name == values[0] },values[1] as Boolean,values[2] as Int) }
+        )) { mutableStateOf(filter) }
         AlertDialog(onDismissRequest = { panel = false }, title = { Text("筛选照片") }, text = {
             Column(Modifier.testTag("A02")) {
                 FormatBar(draft.kind) { draft = draft.copy(kind = it) }
@@ -140,7 +187,8 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContin
                     Text("仅收藏")
                 }
                 Text("最低星级  ${draft.stars}")
-                Slider(draft.stars.toFloat(), { draft = draft.copy(stars = it.toInt()) }, valueRange = 0f..5f, steps = 4)
+                Slider(draft.stars.toFloat(), { draft = draft.copy(stars = it.toInt()) },
+                    Modifier.semantics { contentDescription = "最低星级"; stateDescription = "${draft.stars} 星" }, valueRange = 0f..5f, steps = 4)
                 TextButton({ draft = Filter() }) { Text("重置") }
             }
         }, confirmButton = {
@@ -149,7 +197,7 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContin
             }
         }, dismissButton = { TextButton({ panel = false }) { Text("取消") } })
     }
-    if (download.isNotEmpty()) DownloadSheet(app, download, { download = emptyList() }) {
+    if (download.isNotEmpty() && state.online && download.all { it.cover.epoch == epoch }) DownloadSheet(app, download, { download = emptyList() }) {
         download = emptyList(); detail = emptyList(); clear(); onTransfer()
     }
 }
@@ -175,12 +223,17 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, onContin
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Tile(app: AppContainer?, g: Group, online: Boolean, number: Int, favorite: Boolean, saved: Int,
-         longClick: () -> Unit, click: () -> Unit) {
+         longClick: () -> Unit, stars: Int = 0, click: () -> Unit) {
     val f = g.cover
     val bitmap by produceState<android.graphics.Bitmap?>(null, f.key, online) { value = app?.thumbs?.load(f, online) }
     val ratio = ((f.width ?: 1).toFloat() / (f.height ?: 1)).coerceIn(.65f, 1.8f)
     Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(Color(0xff263340))
-        .testTag("A01.file.${f.handle}").combinedClickable(onLongClick = longClick, onClick = click)) {
+        .testTag("A01.file.${f.handle}").semantics {
+            selected = number > 0
+            contentDescription = g.files.joinToString { it.name + " " + it.kind.label }
+            stateDescription = "${if (number > 0) "已选 $number" else "未选"}，$stars 星，已下载 $saved 个" +
+                if (favorite) "，已收藏" else ""
+        }.combinedClickable(onLongClick = longClick, onClick = click)) {
         bitmap?.let { Image(it.asImageBitmap(), f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             ?: Text(f.kind.label, Modifier.align(Alignment.Center), color = Color.White)
         val label = if (g.files.size == 2) "J+N" else if (f.kind == Kind.JPEG) "" else f.kind.label

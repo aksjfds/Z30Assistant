@@ -49,6 +49,7 @@ class RemoteModel(private val app: AppContainer) : ViewModel() {
     var held by mutableStateOf(false)
     private var dirty = false
     private var operation: Job? = null
+    private val reservation = Any()
     private var reserved = false
     val pending get() = queue.running.value || queue.tasks.value.any { it.phase == Phase.Queued && !it.pauseRequested }
 
@@ -101,24 +102,28 @@ class RemoteModel(private val app: AppContainer) : ViewModel() {
         perform {
             waiting = true
             reserved = true
-            queue.reserveRemote()
+            queue.reserveRemote(reservation)
             waiting = false
-            val initial = (sessions.state.value as? SessionState.Ready)?.device
-                ?: error("Disconnected")
-            val current = if (initial.backend == Backend.Mtp) sessions.switchUsb(initial.epoch) else initial
-            if (current.backend == Backend.Mtp) {
-                message = "USB 控制不可用，已恢复只读连接"
-                return@perform
+            try {
+                val initial = (sessions.state.value as? SessionState.Ready)?.device
+                    ?: error("Disconnected")
+                val current = if (initial.backend == Backend.Mtp) sessions.switchUsb(initial.epoch) else initial
+                if (current.backend == Backend.Mtp) {
+                    message = "USB 控制不可用，已恢复只读连接"
+                    return@perform
+                }
+                device = current
+                read(current)
+            } finally {
+                if (device == null) leave(true)
             }
-            device = current
-            read(current)
         }
     }
     fun leave(resume: Boolean) {
         if (waiting) operation?.cancel()
         if (reserved) {
             reserved = false
-            queue.releaseRemote()
+            if (!queue.releaseRemote(reservation)) return
             if (held && resume) app.runTransfers()
             else if (held) app.scope.launch {
                 queue.tasks.value.filter { it.phase == Phase.Queued && !it.pauseRequested }

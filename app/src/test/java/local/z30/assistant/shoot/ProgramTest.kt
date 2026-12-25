@@ -115,4 +115,24 @@ class ProgramTest {
         engine.run(Schedule(Tool.Interval),{}) { calls++ }
         assertEquals(1,calls)
     }
+
+    @Test fun delayedWakeSkipsExpiredSlotsButKeepsCurrentSlot() = runTest {
+        for (extra in listOf(12L,2200L,5000L)) {
+            time.elapsed = 0
+            var first = true
+            val delayed = Program(time,audio,{ ZoneOffset.UTC }) {
+                time.elapsed += it + if (first) extra else 0L
+                first = false
+            }
+            var p = Progress()
+            val shots = mutableListOf<Long>()
+            delayed.run(Schedule(Tool.Interval,1,5),{ p = it }) { shots += time.elapsed }
+            assertEquals(5,p.skipped+p.ok+p.failed)
+            assertEquals(when (extra) {
+                12L -> listOf(0L,1012L,2000L,3000L,4000L)
+                2200L -> listOf(0L,3200L,4000L)
+                else -> listOf(0L)
+            },shots)
+        }
+    }
 }

@@ -138,6 +138,17 @@ class Program(private val clock: Clock, private val audio: AudioInput,
                     show(p.copy(status = "剩余 ${(left-1)/1000+1} 秒"))
                     sleep(minOf(left, if (plan.tool == Tool.Date) 250L else 1000L))
                 }
+                currentCoroutineContext().ensureActive()
+                if (plan.tool == Tool.Interval) {
+                    // A suspended timer can wake in a later slot. Never replay a backlog.
+                    val elapsed = (clock.monotonicMillis()-due).coerceAtLeast(0L)
+                    val missed = minOf(elapsed/plan.step,(total-i).toLong()).toInt()
+                    if (missed > 0) {
+                        i += missed
+                        show(p.copy(skipped = p.skipped+missed))
+                        if (i == total) break
+                    }
+                }
                 fire()
                 i++
             }

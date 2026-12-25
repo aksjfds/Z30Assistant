@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.*
 import kotlin.math.roundToInt
 import local.z30.assistant.camera.*
 import local.z30.assistant.camera.model.*
@@ -25,7 +26,10 @@ internal fun ValueSheet(dial: Dial, desc: PropertyDescriptor, close: () -> Unit,
                 if (desc.range != null && options.size > 1) {
                     Text(dial.display(draft),style = MaterialTheme.typography.headlineMedium)
                     Slider(index.toFloat(), { index = it.roundToInt().coerceIn(options.indices) },
-                        valueRange = 0f..options.lastIndex.toFloat(), modifier = Modifier.testTag("C05.slider"))
+                        valueRange = 0f..options.lastIndex.toFloat(), modifier = Modifier.testTag("C05.slider").semantics {
+                            contentDescription = dial.label
+                            stateDescription = dial.display(draft)
+                        })
                     Row {
                         TextButton({ index-- }, enabled = index > 0) { Text("−") }
                         TextButton({ index++ }, enabled = index < options.lastIndex) { Text("＋") }

@@ -53,12 +53,38 @@ import local.z30.assistant.ui.transfer.Location
                     modifier = Modifier.fillMaxWidth())
                 Button({ confirm = true }) { Text("取消剩余") }
             } else {
+                var sizes by remember(batch) { mutableStateOf<List<Int>?>(null) }
+                if (batch.resizable().isNotEmpty()) {
+                    TextButton({ sizes = batch.smaller(remaining()) },Modifier.testTag("E06.resize")) {
+                        Text("为内存不足的 ${batch.resizable().size} 项改选尺寸")
+                    }
+                }
+                sizes?.let { options ->
+                    AlertDialog(onDismissRequest = { sizes = null },title = { Text("仅缩小内存不足的项目") },
+                        text = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                if (options.isEmpty()) Text("当前内存没有可用尺寸，请释放内存再试")
+                                options.forEach { scale ->
+                                    val pixels = batch.resizable().joinToString("\n") {
+                                        val s = it.source
+                                        "${s.name} · ${batch.settings(s).geometry.bounds(s.size).size.scaled(scale)}"
+                                    }
+                                    TextButton({
+                                        sizes = null
+                                        if (scale in batch.smaller(remaining())) vm.run(batch.resizeFailed(scale))
+                                        else vm.message = "可用内存已变化，请重新选择尺寸"
+                                    }) { Text("缩至 1/$scale 并重试\n$pixels") }
+                                }
+                            }
+                        },confirmButton = { TextButton({ sizes = null }) { Text("取消") } })
+                }
+                batch.items.firstOrNull { it.status == Outcome.Waiting && it.reason.isNotBlank() }
+                    ?.let { Text(it.reason,color = MaterialTheme.colorScheme.error) }
                 Text(if (batch.complete) "全部导出完成" else "仍有未完成项目")
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     fun has(state: Outcome) = batch.items.any { it.status == state }
-                    if (has(Outcome.Waiting)) Button({ vm.run(batch) }) { Text("继续导出") }
-                    if (has(Outcome.Failed)) Button({ vm.run(batch.retry(Outcome.Failed)) },
-                        Modifier.testTag("E06.retry")) { Text("仅重试失败项") }
+                    if (has(Outcome.Waiting)) Button({ vm.run(batch.copy(retryIds = null)) }) { Text("继续导出") }
+                    if (has(Outcome.Failed)) RetryFailed(batch,vm::run)
                     if (has(Outcome.Cancelled)) TextButton({ vm.run(batch.retry(Outcome.Cancelled)) }) { Text("继续已取消项") }
                     if (has(Outcome.Failed) || has(Outcome.Waiting) || has(Outcome.Cancelled)) {
                         TextButton(relink,enabled = !vm.busy) { Text("重新选择原件") }
@@ -130,6 +156,10 @@ import local.z30.assistant.ui.transfer.Location
                     vm.folder.isNotBlank() && vm.factor in available) { Text("导出 $count 张") }
         } else Text("请返回调色页重新选择照片")
     }
+}
+
+@Composable fun RetryFailed(batch: Batch, run: (Batch) -> Unit) {
+    Button({ run(batch.retry(Outcome.Failed)) },Modifier.testTag("E06.retry")) { Text("仅重试失败项") }
 }
 
 @Composable fun ExportResults(batch: Batch,modifier: Modifier = Modifier) {

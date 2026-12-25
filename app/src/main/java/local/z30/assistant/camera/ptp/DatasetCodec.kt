@@ -98,7 +98,8 @@ object DatasetCodec {
         skip(10)
         val name = safeName(text())
         val stamp = text().ifBlank { null }
-        RemoteFile(ref, "", name, format, protected, size, width, height, stamp, null, null, parent)
+        RemoteFile(ref, "", name, format, protected, size, width, height, stamp, null, null, parent,
+            if (remaining > 0) text().ifBlank { null } else null)
     }
 
     fun safeName(raw: String): String {

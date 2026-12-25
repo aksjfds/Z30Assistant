@@ -24,4 +24,36 @@ class PairResolverTest {
         assertEquals(3, PairResolver.groups(listOf(jpeg, jpeg.copy(key = "2"), nef)).size)
         assertEquals("2025-01-02", jpeg.day())
     }
+
+    @Test fun filteringCannotRemoveAmbiguityOrAddHiddenMembers() {
+        val visible = PairResolver.groups(listOf(jpeg,nef,jpeg.copy(key = "other")),Filter(favorite = true),
+            mapOf("j" to Rating("j",true),"n" to Rating("n",true)))
+        assertEquals(2,visible.size)
+        val groups = PairResolver.groups(listOf(jpeg,nef))
+        assertEquals(listOf(nef),PairResolver.selected(groups,listOf("n")).single().files)
+        assertEquals(2,PairResolver.selected(groups,listOf("j","n")).single().files.size)
+    }
+    @Test fun localMidnightFallbackAndMissingTimes() {
+        val instant = java.time.Instant.parse("2025-01-02T00:30:00Z").toEpochMilli()
+        assertEquals("20250101163000",CameraDates.local(instant,java.time.ZoneOffset.ofHours(-8)))
+        assertEquals("20250102083000",CameraDates.local(instant,java.time.ZoneOffset.ofHours(8)))
+        assertEquals("20250101235959",CameraDates.stamp("20250101T235959",null))
+        assertEquals("20250103",CameraDates.stamp("20250230T000000","20250103T235959"))
+        assertEquals("",CameraDates.stamp(null,null))
+        assertEquals(2,PairResolver.groups(listOf(jpeg.copy(stamp="20250103"),nef.copy(stamp="20250103"))).size)
+    }
+
+    @Test fun cacheUsesTrustedIdentityOrSessionAndEvictsByBytes() {
+        assertNotEquals(jpeg.thumbKey(),jpeg.copy(key = "other-session").thumbKey())
+        val trusted = jpeg.copy(fingerprint = "device:sample")
+        assertEquals(trusted.thumbKey(),trusted.copy(key = "new-session").thumbKey())
+        val dir = java.nio.file.Files.createTempDirectory("thumbs").toFile()
+        try {
+            val old = dir.resolve("old").apply { writeBytes(ByteArray(6)); setLastModified(1000) }
+            val recent = dir.resolve("new").apply { writeBytes(ByteArray(5)); setLastModified(5000) }
+            trimThumbnails(dir,5)
+            assertFalse(old.exists())
+            assertTrue(recent.exists())
+        } finally { dir.deleteRecursively() }
+    }
 }

@@ -11,15 +11,26 @@ import local.z30.assistant.camera.*
 import local.z30.assistant.camera.model.*
 import local.z30.assistant.catalog.*
 
+private const val DISCARD_REASON = "已放弃未核实长度的私有暂存"
+
 class QueueRunner(private val dao: TransferDao, private val sessions: CameraSessionManager,
                   val storage: TransferStorage, private val scope: CoroutineScope) : TransferExecutor {
     private val lock = Mutex()
-    @Volatile private var remoteRequested = false
-    suspend fun reserveRemote() {
-        remoteRequested = true
-        lock.withLock { recovery.await() }
+    private val owner = java.util.concurrent.atomic.AtomicReference<Any?>(null)
+    private val remoteRequested get() = owner.get() != null
+
+    suspend fun reserveRemote(token: Any) {
+        check(owner.compareAndSet(null,token)) { "相机正在使用中" }
+        try {
+            lock.withLock { recovery.await() }
+            check(owner.get() === token) { "已退出遥控" }
+        } catch (failure: Throwable) {
+            releaseRemote(token)
+            throw failure
+        }
     }
-    fun releaseRemote() { remoteRequested = false }
+
+    fun releaseRemote(token: Any) = owner.compareAndSet(token,null)
 
     private val stopped = ConcurrentHashMap.newKeySet<String>()
     val tasks = dao.observe().stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -34,8 +45,8 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
     private val recovery = scope.async {
         for (t in dao.all()) {
             when (val phase = PublishRecovery.afterCrash(t)) {
-                Phase.Cancelled -> if (t.phase != Phase.Cancelled) {
-                    dao.update(t.next(phase,"取消后恢复"))
+                Phase.Cancelled -> if (t.phase != Phase.Cancelled || (t.cancelled && t.uri == null && t.outputHash == null)) {
+                    if (t.phase != Phase.Cancelled) dao.update(t.next(phase,"取消后恢复"))
                     storage.staging(t).delete()
                 }
                 Phase.Publishing -> reconcile(t)
@@ -170,7 +181,10 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         val device = sessions.requireCurrent(ref)
         if (MediaEntry.from(device.identityDigest, sessions.info(ref)) != source)
             throw CameraException(CameraError.IdentityChanged, "source")
-        if (checkNotNull(file.parentFile).usableSpace < (source.size ?: 0L) + 8_388_608L)
+        val bytesNeeded = source.size ?: 0L
+        val localOutput = if (t.destination == DEFAULT_FOLDER) bytesNeeded else 0L
+        val estimate = SpaceBudget.required(bytesNeeded,localOutput,if (t.small) bytesNeeded else 0L)
+        if (checkNotNull(file.parentFile).usableSpace < estimate)
             throw CameraException(CameraError.NoSpace, "stage")
         val active = dao.change(t) { it.next(Phase.Copying) } ?: return
         fun checkActive() {
@@ -180,7 +194,7 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         val speed = SpeedWindow()
         rate.value = 0L
         progress.value = t.taskId to 0L
-        val result = sessions.copyOriginal(ref, StageTarget(file, ::checkActive)) { bytes ->
+        val result = sessions.copyOriginal(ref, storage.stageTarget(file, ::checkActive)) { bytes ->
             speed.sample(bytes)?.let { average ->
                 rate.value = average
                 progress.value = t.taskId to bytes
@@ -194,7 +208,9 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
             hash, result.lengthSource != LengthSource.Unknown)
         val verified = dao.change(active) {
             it.copy(bytes = result.sourceBytes, inputHash = hash, streamHash = result.sourceDigest,
-                verification = if (result.sourceDigest == null) "已核对长度" else "传输流与暂存文件一致")
+                verification = if (phase == Phase.NeedsReview) "无法确认原件完整长度，尚未发布"
+                    else if (phase == Phase.Failed) "文件校验失败"
+                    else if (result.sourceDigest == null) "已核对长度" else "传输流与暂存文件一致")
                 .next(phase, if (phase == Phase.Verifying) "" else "长度或摘要无法确认")
         } ?: return
         if (phase == Phase.Verifying) publish(verified)
@@ -209,9 +225,13 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
             old.uri != null && PublishRecovery.duplicate(t, old, old.outputHash) &&
                 runCatching { storage.hash(old.uri) }.getOrNull() == old.outputHash
         }
-        val output = if (t.small) Images.compress(input) else input
+        val output = if (t.small) storage.compress(input) else input
         try {
             val hash = output.inputStream().sha()
+            if (forceNew) check(hash == t.outputHash && output.length() == t.outputSize)
+            if (previous == null && t.destination == DEFAULT_FOLDER &&
+                checkNotNull(output.parentFile).usableSpace < SpaceBudget.required(0,output.length()))
+                throw CameraException(CameraError.NoSpace,"publish")
             val ready = dao.change(t) { old ->
                 when {
                     old.cancelled || t.taskId in stopped -> old.next(Phase.Cancelled)
@@ -229,10 +249,11 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
     private suspend fun fail(t: TransferTask, e: Throwable) {
         val old = dao.get(t.taskId) ?: return
         if (!old.matches(t) || old.phase.terminal()) return
-        val error = (e as? CameraException)?.error
+        val error = if (e.isStorageFull()) CameraError.NoSpace else (e as? CameraException)?.error
         val phase = when {
             old.phase == Phase.Publishing -> Phase.NeedsReview
             old.cancelled || t.taskId in stopped -> Phase.Cancelled
+            old.activeKey?.startsWith("review:") == true -> Phase.Cancelled
             e is CancellationException -> Phase.WaitingDevice
             e is SecurityException -> Phase.WaitingPermission
             error == CameraError.NoSpace || e is InterruptedException || e.cause is InterruptedException -> Phase.Paused
@@ -240,7 +261,9 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
             else -> Phase.Failed
         }
         val reason = when {
-            error == CameraError.NoSpace -> "手机空间不足"
+            error == CameraError.NoSpace -> "存储空间不足，请释放空间后再试"
+            phase == Phase.Cancelled && old.activeKey?.startsWith("review:") == true ->
+                "另存未完成，请从原待核对记录重试"
             error == CameraError.StaleEpoch -> "会话已更换，请从相册重选"
             e is InterruptedException -> "前台传输已中断"
             else -> old.phase.label + " · " + (error?.name ?: e.javaClass.simpleName)
@@ -250,7 +273,12 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
             else latest.next(phase, reason)
         }
         if (phase != Phase.NeedsReview) storage.staging(old).delete()
-        if (error == CameraError.NoSpace) dao.all().filterNot { it.phase.terminal() }.map { it.batchId }.distinct().forEach { pause(it, true) }
+        if (error == CameraError.NoSpace) pauseForSpace()
+    }
+
+    suspend fun pauseForSpace() {
+        message.value = "存储空间不足，请释放空间后手动继续"
+        dao.all().filterNot { it.phase.terminal() }.map { it.batchId }.distinct().forEach { pause(it, true) }
     }
 
     suspend fun localRecord(id: String): TransferTask? {
@@ -263,6 +291,8 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
                              id: String = UUID.randomUUID().toString(), note: String = "本地合成", sourceUris: Set<String> = emptySet()) {
         recovery.await()
         check(storage.writable(folder)) { "请重新授权保存目录" }
+        if (folder == DEFAULT_FOLDER && checkNotNull(file.parentFile).usableSpace < SpaceBudget.required(0,file.length()))
+            throw CameraException(CameraError.NoSpace,"local.publish")
         val key = UUID.randomUUID().toString()
         val kind = if (name.endsWith(".mp4")) Kind.VIDEO else Kind.JPEG
         val source = MediaEntry("local:$key",key,null,0,0,"",name,"",kind,file.length(),
@@ -290,6 +320,7 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
                 if (old == null) stage.delete()
                 else if (old.phase == Phase.Publishing)
                     dao.update(old.next(Phase.NeedsReview,"本地合成保存结果待核对"))
+                if (failure.isStorageFull()) pauseForSpace()
                 throw IllegalStateException("保存未确认，请在传输页核对",failure)
             }
         }
@@ -298,14 +329,16 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
     suspend fun saveSeparate(t: TransferTask): Boolean = lock.withLock {
         recovery.await()
         val old = dao.get(t.taskId) ?: return@withLock false
-        if (!old.matches(t) || old.phase != Phase.NeedsReview || old.outputHash == null) return@withLock false
+        if (!old.matches(t) || old.phase != Phase.NeedsReview || old.outputHash == null || old.outputSize == null) return@withLock false
         val folder = storage.folder.value
         val input = storage.staging(old)
         if (!storage.writable(folder) || !input.isFile || input.length() != old.bytes ||
             input.inputStream().sha() != old.inputHash) return@withLock false
         val fresh = TransferTask.create(UUID.randomUUID().toString(), 0, old.source, folder, old.small)
         val next = fresh.copy(activeKey = "review:" + old.taskId, bytes = old.bytes,
-            inputHash = old.inputHash, streamHash = old.streamHash, verification = old.verification,
+            inputHash = old.inputHash, streamHash = old.streamHash,
+            outputHash = old.outputHash, outputSize = old.outputSize,
+            verification = "另存自任务 ${old.taskId} · ${old.verification}",
             phase = Phase.Verifying)
         val copied = storage.staging(next)
         try {
@@ -314,14 +347,31 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
             publish(next, forceNew = true)
             dao.get(next.taskId)?.phase == Phase.Done
         } catch (e: Exception) {
-            if (dao.get(next.taskId) != null) fail(next, e) else copied.delete()
+            if (dao.get(next.taskId) != null) fail(next, e) else {
+                copied.delete()
+                if (e.isStorageFull()) pauseForSpace()
+            }
             false
         }
     }
 
+    suspend fun discardSource(t: TransferTask): Boolean {
+        recovery.await()
+        if (!t.unverifiedSource()) return false
+        var discarded = false
+        val row = dao.change(t) { current ->
+            if (current != t || !current.unverifiedSource()) current else {
+                discarded = true
+                current.copy(cancelled = true).next(Phase.Cancelled, DISCARD_REASON)
+            }
+        } ?: return false
+        if (discarded) storage.staging(row).delete()
+        return discarded
+    }
+
     suspend fun reconcile(t: TransferTask) {
         val old = dao.get(t.taskId) ?: return
-        if (!old.matches(t) || old.phase !in setOf(Phase.Publishing, Phase.NeedsReview)) return
+        if (!old.matches(t) || old.uri == null || old.phase !in setOf(Phase.Publishing, Phase.NeedsReview)) return
         val ok = runCatching { Publication.reconcile(old, storage.publication(old, null), dao::update) }.getOrDefault(false)
         if (!ok) dao.update(old.next(Phase.NeedsReview, "无法确认目标完整性，保留原对象"))
         if (ok) storage.staging(old).delete()
@@ -337,6 +387,26 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         }.getOrDefault(false)
     }
 
+    suspend fun choices(t: TransferTask): List<MediaEntry> {
+        val d = (sessions.state.value as? SessionState.Ready)?.device ?: return emptyList()
+        if (d.epoch.toString() == t.source.epoch || t.source.key.startsWith("local:")) return emptyList()
+        return candidates(d).filter { QueuePolicy.candidate(t.source,it) }
+    }
+
+    suspend fun reselect(t: TransferTask, file: MediaEntry): Boolean = admission.withLock {
+        recovery.await()
+        if (!QueuePolicy.candidate(t.source,file) || t.source.key.startsWith("local:")) return@withLock false
+        val device = sessions.requireCurrent(file.ref())
+        val ticket = sessions.connectionId ?: return@withLock false
+        if (MediaEntry.from(device.identityDigest,sessions.info(file.ref())) != file) return@withLock false
+        val next = dao.change(t) { current ->
+            if (current != t || current.phase !in setOf(Phase.WaitingDevice,Phase.Failed) ||
+                current.uri != null || ticket != sessions.connectionId) current
+            else current.copy(source = file,connection = ticket.toString()).retry()
+        }
+        next?.attempt == t.attempt + 1
+    }
+
     suspend fun retry(t: TransferTask) = admission.withLock {
         val current = (sessions.state.value as? SessionState.Ready)?.device
         if (current == null) {
@@ -347,7 +417,7 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
             val matches = if (current.identityDigest != null && t.source.fingerprint != null)
                 candidates(current) else emptyList()
             QueuePolicy.rematch(t.source, matches) ?: run {
-                message.value = "无法唯一确认原文件，请取消旧任务并从相册重选"
+                message.value = "无法唯一确认原文件，请在任务详情重新选择来源"
                 return@withLock
             }
         }

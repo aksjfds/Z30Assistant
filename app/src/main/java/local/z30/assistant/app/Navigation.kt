@@ -6,6 +6,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import local.z30.assistant.transfer.Phase
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,16 +49,29 @@ fun Z30Navigation(container: AppContainer) {
     val editor: EditModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = viewModelFactory {
         initializer { EditModel(container,context) }
     })
+    var albumDetail by remember { mutableStateOf(false) }
+    var taskDetail by remember { mutableStateOf(false) }
+    val nested = current == Tab.Album && albumDetail || current == Tab.Transfer && taskDetail
+    val rows by container.transfers.tasks.collectAsStateWithLifecycle()
+    val pending = rows.count { !it.phase.terminal() }
+    val blocked = rows.any { it.phase in setOf(Phase.NeedsReview,Phase.WaitingDevice,Phase.WaitingPermission,Phase.Paused) }
     val fullEdit = entry?.destination?.route?.startsWith("edit/") == true
     fun openEditor() = nav.navigate("edit/session/current") { launchSingleTop = true }
     fun export() = nav.navigate("edit/export/current") { launchSingleTop = true }
     val requested by container.openTransfer.collectAsStateWithLifecycle()
     LaunchedEffect(requested) {
         if (requested) {
+            // A saved camera back stack retains its ViewModels and the transfer reservation.
+            // Dispose the camera sub-flow on notification exits, including nested shooting.
+            when (nav.currentDestination?.route) {
+                "camera/remote", "advanced/{source}" ->
+                    nav.popBackStack(Tab.Camera.route, inclusive = false, saveState = false)
+            }
             nav.select(Tab.Transfer)
             container.openTransfer.value = false
         }
     }
+    val lastMethod by container.history.backend.collectAsStateWithLifecycle()
     val mock = container.sessions.simulated
     val vm: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = CameraViewModel.factory(container.sessions)
@@ -70,10 +85,10 @@ fun Z30Navigation(container: AppContainer) {
 
     Scaffold(
         topBar = {
-            if (fullEdit && mock) Text(stringResource(R.string.device_label),
+            if ((fullEdit || nested) && mock) Text(stringResource(R.string.device_label),
                 Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .padding(horizontal = Dimensions.edge),color = MaterialTheme.colorScheme.primary)
-            if (!fullEdit) Row(
+            if (!fullEdit && !nested) Row(
                 Modifier.fillMaxWidth().windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 ).heightIn(min = Dimensions.toolbar).padding(horizontal = Dimensions.edge),
@@ -87,7 +102,7 @@ fun Z30Navigation(container: AppContainer) {
             }
         },
         bottomBar = {
-            if (current != null) NavigationBar(
+            if (current != null && !nested) NavigationBar(
                 modifier = Modifier.heightIn(min = Dimensions.navigation),
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
@@ -95,7 +110,14 @@ fun Z30Navigation(container: AppContainer) {
                     NavigationBarItem(
                         selected = current == tab,
                         onClick = { nav.select(tab) },
-                        icon = { Icon(painterResource(tab.icon), null) },
+                        icon = {
+                            if (tab == Tab.Transfer && pending > 0) BadgedBox(badge = {
+                                Badge(Modifier.clearAndSetSemantics {
+                                    contentDescription = "未完成 $pending 个文件" + if (blocked) "，有任务受阻" else ""
+                                }) { Text((if (pending > 99) "99+" else pending.toString()) + if (blocked) "!" else "") }
+                            }) { Icon(painterResource(tab.icon),null) }
+                            else Icon(painterResource(tab.icon),null)
+                        },
                         label = { Text(stringResource(tab.label)) },
                         modifier = Modifier.testTag("tab." + tab.route),
                         colors = NavigationBarItemDefaults.colors(
@@ -126,7 +148,7 @@ fun Z30Navigation(container: AppContainer) {
                         ?.second?.mapNotNull { p ->
                             local.z30.assistant.camera.Dial.entries.find { it.id == p.id }?.let { it.label + " " + it.display(p.current) }
                         }?.joinToString("  ").orEmpty(),
-                    mock = mock, session = session, last = container.sessions.lastMethod,
+                    mock = mock, session = session, last = lastMethod,
                     onGuide = { nav.navigate("camera/connect/" + it.name) { launchSingleTop = true } },
                     onConnect = vm::connectSample, onDisconnect = { if (running) disconnect = true else vm.disconnect() }, onBrowse = { nav.select(Tab.Album) },
                     onTools = { nav.navigate("advanced/home") { launchSingleTop = true } },
@@ -150,7 +172,7 @@ fun Z30Navigation(container: AppContainer) {
                     nav.popBackStack()
                 }
             }
-            composable(Tab.Album.route) { AlbumScreen(container, { nav.select(Tab.Transfer) }) { nav.select(Tab.Camera) } }
+            composable(Tab.Album.route) { AlbumScreen(container, { nav.select(Tab.Transfer) }, { albumDetail = it }) { nav.select(Tab.Camera) } }
             composable(Tab.Transfer.route) {
                 TransferScreen(container, { task ->
                     if (!editor.busy && !editor.running) {
@@ -158,7 +180,7 @@ fun Z30Navigation(container: AppContainer) {
                         openEditor()
                         editor.select(listOf(task.pick()),auto = {})
                     }
-                }) { nav.select(Tab.Album) }
+                }, { taskDetail = it }) { nav.select(Tab.Album) }
             }
             composable(Tab.Edit.route) { EditScreen(editor,{ if (nav.currentDestination?.route == Tab.Edit.route) openEditor() },::export) }
             composable("edit/session/{draftId}") {

@@ -20,11 +20,13 @@ interface TransferStorage {
     fun choose(uri: Uri, flags: Int, asDefault: Boolean): Boolean
     fun writable(location: String): Boolean
     fun staging(t: TransferTask): File
+    fun stageTarget(file: File,check: () -> Unit): OutputTarget = StageTarget(file,check)
+    fun compress(input: File): File = Images.compress(input)
     fun hash(uri: String): String
     fun publication(t: TransferTask, file: File?): PublicationTarget
 }
 
-class Storage(private val context: Context) : TransferStorage {
+class Storage(private val context: Context, private val prefs: local.z30.assistant.data.UserPreferences) : TransferStorage {
     override fun publication(t: TransferTask, file: File?) = object : PublicationTarget {
         private val target = this@Storage.target(t)
         override fun create() = target.create().toString()
@@ -32,15 +34,9 @@ class Storage(private val context: Context) : TransferStorage {
         override fun hash(uri: String) = this@Storage.hash(uri)
         override fun finish(uri: String) = target.finish(Uri.parse(uri))
     }
-    private val prefs = context.getSharedPreferences("destination", Context.MODE_PRIVATE)
-    private val default = if (Build.VERSION.SDK_INT >= 29) DEFAULT_FOLDER else ""
-    override val folder = MutableStateFlow(prefs.getString("location", default).orEmpty())
-    override val temporary = MutableStateFlow(false)
-    override fun reset() {
-        folder.value = default
-        temporary.value = false
-        prefs.edit().remove("location").apply()
-    }
+    override val folder = prefs.folder
+    override val temporary = prefs.temporary
+    override fun reset() = prefs.select(if (Build.VERSION.SDK_INT >= 29) DEFAULT_FOLDER else "",false,true)
     override fun choose(uri: Uri, flags: Int, asDefault: Boolean): Boolean {
         val tree = DocumentFile.fromTreeUri(context, uri) ?: return false
         if (!tree.isDirectory || !tree.canRead() || !tree.canWrite()) return false
@@ -59,11 +55,7 @@ class Storage(private val context: Context) : TransferStorage {
             context.contentResolver.takePersistableUriPermission(uri, access)
             context.contentResolver.persistedUriPermissions.none { it.uri == uri && it.isWritePermission && it.isReadPermission }
         }.getOrDefault(true)
-        if (asDefault) {
-            temporary.value = transient
-            folder.value = uri.toString()
-            if (!transient) prefs.edit().putString("location", uri.toString()).apply()
-        }
+        if (asDefault) prefs.select(uri.toString(),transient)
         return true
     }
     override fun writable(location: String): Boolean {

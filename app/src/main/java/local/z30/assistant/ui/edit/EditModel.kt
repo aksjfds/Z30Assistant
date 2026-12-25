@@ -219,7 +219,12 @@ class EditModel(val app: AppContainer,context: Context) : ViewModel() {
                 result = next
                 pending = next.takeUnless { it.complete }
                 throw e
-            } catch (e: Exception) { message = e.message ?: "导出中断" }
+            } catch (e: Exception) {
+                if (e.isStorageFull()) {
+                    message = "存储空间不足，请释放空间后继续导出"
+                    app.transfers.pauseForSpace()
+                } else message = e.message ?: "导出中断"
+            }
             finally { current = null; running = false }
         }
     }
