@@ -54,11 +54,3 @@ internal open class UnavailableCameraPort(override val simulated: Boolean) : Cam
     override suspend fun deleteOne(confirmed: ConfirmedObject): CommandResult = unsupported("delete")
     override suspend fun close() = Unit // No connection is ever opened in this implementation.
 }
-
-// No public constructor or copy(). M2-5 adds the confirmation and single-use checks.
-class DeleteGuard private constructor() {
-    class ConfirmedObject private constructor(
-        val nonce: UUID, val ref: ObjectRef, val fingerprint: String, val deadlineMillis: Long
-    )
-}
-typealias ConfirmedObject = DeleteGuard.ConfirmedObject

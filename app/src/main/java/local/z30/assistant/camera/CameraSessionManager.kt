@@ -42,7 +42,8 @@ class CameraSessionManager(
     // A FIFO mutex gives each command exclusive access, without a second queue of abandoned jobs.
     private val commands = Mutex()
     private val lifecycle = Mutex()
-    private var intent: UUID? = null
+    @Volatile private var intent: UUID? = null
+    internal val connectionId get() = intent
     private var destination: Target? = null
 
     init {
@@ -190,13 +191,17 @@ class CameraSessionManager(
 
     fun requireCurrent(ref: ObjectRef) = active(ref.epoch)
 
-    private suspend fun <T> read(epoch: UUID, action: suspend CameraPort.() -> T): T = commands.withLock {
+    private suspend fun <T> read(epoch: UUID, streaming: Boolean = false, action: suspend CameraPort.() -> T): T = commands.withLock {
         val device = active(epoch)
         try {
             val result = withContext(io) { port.action() }
             active(epoch)
             result
         } catch (e: Exception) {
+            if (streaming && (e is CancellationException || e is InterruptedException) &&
+                device.backend in setOf(Backend.UsbPtp, Backend.PtpIp)) {
+                withContext(NonCancellable) { invalidate(epoch, CameraException(CameraError.Disconnected, "cancelled")) }
+            }
             val failure = e.asCameraFailure("read")
             if (failure.error in setOf(CameraError.Disconnected, CameraError.Timeout)) lost(device)
             if (failure.error == CameraError.InvalidFrame) invalidate(epoch, failure)
@@ -204,12 +209,54 @@ class CameraSessionManager(
         }
     }
 
+    // Preparation never sends a delete. A backend switch invalidates the entire detail snapshot.
+    internal suspend fun prepareDeletion(files: List<RemoteFile>): List<RemoteFile> {
+        require(files.isNotEmpty() && files.map { it.ref }.distinct().size == files.size)
+        val before = active(files.first().ref.epoch)
+        if (before.identityDigest.isNullOrBlank() || files.any { it.ref.epoch != before.epoch })
+            throw CameraException(CameraError.IdentityChanged, "delete.device")
+        if (before.backend == Backend.Mtp) {
+            val after = switchUsb(before.epoch)
+            if (after.backend == Backend.Mtp) throw CameraException(CameraError.Unsupported, "delete.readOnly")
+            // A handle lookup can disprove identity, but can never establish that the card is unchanged.
+            for (old in files) {
+                val probe = info(old.ref.copy(epoch = after.epoch))
+                if (old.fingerprint == null || probe.copy(ref = old.ref) != old)
+                    throw CameraException(CameraError.IdentityChanged, "delete.replaced")
+            }
+            throw CameraException(CameraError.StaleEpoch, "delete.reselect")
+        }
+        if (before.backend != Backend.Simulated || !simulated)
+            throw CameraException(CameraError.Unsupported, "delete.noCardIdentity")
+        return files.map { old ->
+            val ref = old.ref
+            if (ref.handle == 0u || ref.handle == UInt.MAX_VALUE || old.format.toInt() == 0x3001 ||
+                before.storage.none { it.id == ref.storageId } || old.fingerprint.isNullOrBlank())
+                throw CameraException(CameraError.Unsupported, "delete.reference")
+            val fresh = info(ref)
+            if (fresh != old) throw CameraException(CameraError.IdentityChanged, "delete.changed")
+            fresh
+        }
+    }
+
+    internal suspend fun removeSample(snapshot: RemoteFile, guard: DeleteGuard): Boolean =
+        read(snapshot.ref.epoch) {
+            check(simulated && active(snapshot.ref.epoch).backend == Backend.Simulated)
+            val fresh = this.info(snapshot.ref)
+            val token = guard.authorize(snapshot, fresh) ?: return@read false
+            if (this.deleteOne(token) != CommandResult.Accepted) return@read false
+            val card = this.stores().single { it.id == fresh.ref.storageId }
+            val absent = runCatching { this.info(fresh.ref) }.exceptionOrNull()
+            absent is CameraException && absent.error == CameraError.StaleEpoch &&
+                fresh.ref.handle !in this.handles(card, HandleScope.All)
+        }
+
     suspend fun stores(epoch: UUID) = read(epoch) { this.stores() }
     suspend fun handles(store: Store, scope: HandleScope) = read(store.epoch) { this.handles(store, scope) }
     suspend fun info(ref: ObjectRef) = read(ref.epoch) { this.info(ref) }
     suspend fun thumb(ref: ObjectRef) = read(ref.epoch) { this.thumb(ref) }
     suspend fun copyOriginal(ref: ObjectRef, sink: OutputTarget, progress: (Long) -> Unit) =
-        read(ref.epoch) { this.copyOriginal(ref, sink, progress) }
+        read(ref.epoch, streaming = true) { this.copyOriginal(ref, sink, progress) }
 
     private suspend fun invalidate(epoch: UUID, failure: CameraException) = lifecycle.withLock {
         if ((changes.value as? SessionState.Ready)?.device?.epoch == epoch) {

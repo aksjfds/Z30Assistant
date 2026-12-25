@@ -41,6 +41,13 @@ fun Z30Navigation(container: AppContainer) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val current = Tab.entries.find { it.route == entry?.destination?.route }
+    val requested by container.openTransfer.collectAsStateWithLifecycle()
+    LaunchedEffect(requested) {
+        if (requested) {
+            nav.select(Tab.Transfer)
+            container.openTransfer.value = false
+        }
+    }
     val mock = container.sessions.simulated
     val vm: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = CameraViewModel.factory(container.sessions)
@@ -98,7 +105,7 @@ fun Z30Navigation(container: AppContainer) {
                 CameraScreen(
                     mock = mock, session = session, last = container.sessions.lastMethod,
                     onGuide = { nav.navigate("camera/connect/" + it.name) { launchSingleTop = true } },
-                    onConnect = vm::connectSample, onDisconnect = vm::disconnect
+                    onConnect = vm::connectSample, onDisconnect = vm::disconnect, onBrowse = { nav.select(Tab.Album) }
                 )
             }
             composable("camera/connect/{method}") { page ->
@@ -110,8 +117,8 @@ fun Z30Navigation(container: AppContainer) {
                     LaunchedEffect(page) { nav.popBackStack() }
                 }
             }
-            composable(Tab.Album.route) { AlbumScreen(session is SessionState.Ready) { nav.select(Tab.Camera) } }
-            composable(Tab.Transfer.route) { TransferScreen { nav.select(Tab.Album) } }
+            composable(Tab.Album.route) { AlbumScreen(container, { nav.select(Tab.Transfer) }) { nav.select(Tab.Camera) } }
+            composable(Tab.Transfer.route) { TransferScreen(container) { nav.select(Tab.Album) } }
             composable(Tab.Edit.route) { EditScreen() }
         }
     }

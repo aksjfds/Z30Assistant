@@ -17,6 +17,10 @@ class MockBindingsTest {
         val caps = port.open(Target.Simulated, UUID.randomUUID())
         val store = port.stores().single()
         val files = port.handles(store, HandleScope.All).map { port.info(ObjectRef(caps.epoch, store.id, it)) }
+        val media = files.mapNotNull { local.z30.assistant.catalog.MediaEntry.from(caps.identityDigest, it) }
+        val groups = local.z30.assistant.catalog.PairResolver.groups(media)
+        assertEquals(1400, groups.size)
+        assertEquals(600, groups.count { it.files.size == 2 })
         assertEquals(2000, files.size)
         assertEquals(1400, files.map { it.groupKey }.distinct().size)
         assertEquals(mapOf("JPG" to 1200, "NEF" to 700, "MOV" to 100),

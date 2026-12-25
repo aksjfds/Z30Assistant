@@ -100,25 +100,37 @@ GitHub Actions 未验证。下一项 M2-1 从 ui/album 和 CameraSessionManager 
 
 ### M2 相册、传输和删除
 
+本阶段工作树记录（基线 `a11dc83`）。复选框只表示已编写实现、接线和测试并进行静态核对。M2 没有本地或云端运行结果，设备待测。
+
+| 任务 | 已接入路径与测试证据 | 验证边界 |
+|---|---|---|
+| M2-1 | AppDb、CatalogRepository、PairResolver、ThumbnailStore、AlbumScreen。每 40 个句柄更新索引，完整扫描后替换离线快照。PairResolverTest、MockBindingsTest、AlbumFlowTest 覆盖跨卡、同名、歧义、NEF 单选、2,000 对象与 1,400 组。 | 缺可信指纹时使用会话键，跨会话不继承评分。 |
+| M2-2 | Tasks、Storage、Publication。MTP 写入可定位私有描述符，其他流式暂存。发布意图先于目标创建，记录 URI 后写入并回读。TransferRecoveryTest、PublicationTest 覆盖长度、摘要、4 GiB 边界与六处中断。 | SAF 可能在复制结束前显示新文档。归属不明保留待核对，另存须再次确认并验证暂存来源。 |
+| M2-3 | C03 → A01/A02 → T02 → QueueRunner → T01 → T03，T04 处理目录。QueueRunnerTest 使用生产队列、模拟相机、内存 DAO 和临时文件，30 项预期 10 保存、10 去重、10 模拟视频不支持。QueuePolicyTest、MockTransferTest、PendingTransferUiTest 覆盖 R05、R07、R09 传输分支及 U06。TransferPreviews 提供传输与撤权预览。 | real 的 TransferService 和 TransferAction 按批次、任务、尝试次数检查操作。短暂断线只恢复相同连接意图下能唯一匹配的来源。拒绝通知仍提交前台通知，服务受限改为前台执行。真机锁屏、授权、系统通知和文档提供方待测。 |
+| M2-4 | Viewer、RegionPreview、PreviewFiles、JpegRanges、Images、RatingDao。A03 可取消临时原件读取并分区放大，A04 按相对坐标对比。T02 仅为 JPEG 生成 2048 像素以内、质量 85 的副本。JpegRangesTest、TransferRecoveryTest 和 AlbumFlowTest 覆盖 U04、方向、截断、无预览、清理及压缩源文件不变。 | NEF 只提取可定位的内嵌 JPEG。真实 NEF 和手势、内存峰值待测。 |
+| M2-5 | DeleteSheet、DeleteGuard、CameraSessionManager.prepareDeletion/removeSample、QueueRunner.deleteSamples。DeleteSessionTest 模拟 MTP 切换时句柄复用。DeleteGuardTest、SampleDeleteTest、QueueRunnerTest、AlbumFlowTest 覆盖 R02、U05 和 V06 删除分支。 | 按本阶段保护条件，真实相机缺可靠卡和文件身份时入口禁用，真实协议层不发送删除指令。仅模拟设备在确认后接受一次性令牌。 |
+
+静态核对包含 Git 差异空白、XML、两个变体的字符串和图标引用、真实后端只读边界。GitHub Actions 尚未验证。默认 CI 只编译模拟仪器测试。下一项为 M3-1，沿用会话串行访问与传输互斥，仍须在 M3 单独审查 V06 快门分支。
+
 参考开发方案第 2.6–2.7、4.4、4.6、4.10–4.11 节。按下列顺序先建立只读主流程。
 
-- [ ] **M2-1　索引、分组和选择**　前置 M1-1、M1-2 的只读接口。
+- [x] **M2-1　索引、分组和选择**　前置 M1-1、M1-2 的只读接口。
   - 扩展数据库、CatalogRepository、PairResolver、ThumbnailStore，接 A01、A02。建立设备、卡、目录、对象的身份规则。先过滤实际文件再分组，支持日期、格式、全选、反选和离线缓存。
   - **审查**：R01 验证 2,000 个对象、1,400 组及 JPEG/NEF/视频 1,200/700/100。覆盖换卡、同名不同目录、扫描未完成及单独筛选 NEF。提供双格式选中 Preview。
 
-- [ ] **M2-2　文件目标与校验**　前置 M0-2、M1-2。
+- [x] **M2-2　文件目标与校验**　前置 M0-2、M1-2。
   - 建立 TransferTask、TransferDao、MediaStoreTarget、SafTarget、PublishRecovery 和 T04。先实现单 JPEG 到待发布目标，再扩展 NEF 和视频。通用发布器后续供 S04、E06 复用。先登记写入意图，校验后才公开。
   - **审查**：R06 在创建、登记 URI、写完、校验、公开、记录完成各位置注入崩溃。额外覆盖截断、容量不足、不可定位描述符、4 GiB 边界和摘要不匹配。未知归属不自动清理。
 
-- [ ] **M2-3　接通第一条完整传图路径**　前置 M2-1、M2-2。
+- [x] **M2-3　接通第一条完整传图路径**　前置 M2-1、M2-2。
   - 实现 T02 选择快照、QueueRunner、T01 与 T03。先完成一张模拟 JPEG，再接混合批次、去重、进度、暂停、取消、重试和记录。在 real 注册受限权限与前台服务，mock 保持进程内执行。
   - **审查**：R05、R07、U06 和 R09 的存储/通知分支。核对 30 项混合批次计数、旧通知、撤权、锁屏退路和重启。传输中与目录失效各一个 Preview。补从模拟选片到已保存 URI 的用例，M5 延伸为 R08。
 
-- [ ] **M2-4　详情、对比和压缩副本**　前置 M2-3。
+- [x] **M2-4　详情、对比和压缩副本**　前置 M2-3。
   - 实现 A03、A04，复用已有 RatingDao。接入 EXIF、缩放、双图归一化、收藏和评分。此时抽出共享 JPEG 定向、缩放、临时文件和 NEF 内嵌预览读取接口，供 M4、M5 复用。接通 T02 的本地压缩。
   - **审查**：U04、八种方向、临时原件取消与释放、NEF 无预览。压缩副本单独校验，源文件保持只读。NEF 预览读取须在这里可用，M5 负责独立提取导出入口。
 
-- [ ] **M2-5　最后接入删除**　前置 M1-3、M1-4 的会话保护与 M2-3、M2-4。
+- [x] **M2-5　最后接入删除**　前置 M1-3、M1-4 的会话保护与 M2-3、M2-4。
   - DeleteGuard 先检查控制会话和新对象身份，再进入 A05 的逐文件勾选与永久确认。令牌限时、一次性、不可持久化。批次结果分开报告。
   - **审查**：R02、U05、V06 删除分支。取消、超时、旋转、换卡、同句柄不同文件、受保护项、活动下载、目录与通配符均发零条删除命令。只在内存假设备验证确认后的单次发送。任一保护缺失则禁用删除入口，其他功能继续。
 

@@ -52,7 +52,7 @@ internal fun ConnectionStatus(session: SessionState, stop: () -> Unit) {
 }
 
 @Composable
-fun ConnectedScreen(device: DeviceCaps, disconnect: () -> Unit) {
+fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, disconnect: () -> Unit) {
     PageScaffold("C03", stringResource(R.string.camera)) {
         Text(device.model, style = MaterialTheme.typography.headlineMedium)
         if (device.recognized && device.backend != Backend.Simulated) Text("已识别上次连接的相机")
@@ -73,7 +73,7 @@ fun ConnectedScreen(device: DeviceCaps, disconnect: () -> Unit) {
             val free = store.free?.let { "%.1f GiB".format(it / 1073741824.0) } ?: "不可用"
             Text("存储卡 ${index + 1}  ·  可用 $free")
         }
-        Text("相册浏览将在下一阶段接入。", color = MaterialTheme.colorScheme.secondary)
+        if (device.storage.isNotEmpty()) PrimaryAction("浏览相册", "C03.browse", browse)
         PrimaryAction("断开连接", "C03.disconnect", disconnect)
     }
 }

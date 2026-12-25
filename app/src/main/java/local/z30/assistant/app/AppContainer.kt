@@ -1,9 +1,11 @@
 package local.z30.assistant.app
 
 import android.content.Context
+import kotlinx.coroutines.*
+import local.z30.assistant.catalog.*
+import local.z30.assistant.transfer.*
 import android.os.SystemClock
 import androidx.room.Room
-import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import local.z30.assistant.camera.ConnectionHistory
@@ -16,12 +18,11 @@ import local.z30.assistant.camera.model.CameraException
 import local.z30.assistant.data.AppDb
 import local.z30.assistant.shoot.AudioInput
 import local.z30.assistant.shoot.Clock
-import local.z30.assistant.transfer.TransferExecutor
 
 class AppContainer(context: Context) {
     private val app = context.applicationContext
     val database by lazy { Room.databaseBuilder(app, AppDb::class.java, "z30.db").build() }
-    val transfers: TransferExecutor = PlatformBindings.transfers()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val audio: AudioInput = PlatformBindings.audio()
     val clock: Clock = object : Clock {
         override fun monotonicMillis() = SystemClock.elapsedRealtime()
@@ -40,11 +41,14 @@ class AppContainer(context: Context) {
         }
     }
     val sessions = CameraSessionManager(CameraFactory.create(app), history = history, now = clock::monotonicMillis)
+    val openTransfer = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val transfers by lazy { QueueRunner(database.tasks(), sessions, Storage(app), scope) }
+    val catalog by lazy { CatalogRepository(sessions, database.catalog()) }
+    val thumbs by lazy { ThumbnailStore(app.cacheDir.resolve("thumbs"), sessions) }
+    fun runTransfers() = PlatformBindings.runTransfers(app, transfers)
 }
 
-internal class UnavailableInputs(private val backend: String) : AudioInput, TransferExecutor {
+internal class UnavailableInputs(private val backend: String) : AudioInput {
     private fun reject(step: String): Nothing = throw CameraException(CameraError.Unsupported, "$backend.$step")
     override fun frames(): Flow<ShortArray> = flow { reject("audio") }
-    override suspend fun start(batchId: UUID): Unit = reject("startTransfer")
-    override suspend fun cancel(batchId: UUID): Unit = reject("cancelTransfer")
 }

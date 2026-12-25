@@ -34,7 +34,7 @@ internal class ScenarioCatalog(private val epoch: UUID) {
         val format = when (ext) { "NEF" -> 0xB103; "MOV" -> 0x300D; else -> 0x3801 }
         val base = "SAMPLE_" + index.toString().padStart(4, '0')
         val stamp = LocalDateTime.of(2025, 1, 1, 0, 0).plusMinutes(index * 5L)
-        return RemoteFile(ref, "DCIM/SAMPLES", "$base.$ext", format.toUShort(), true,
+        return RemoteFile(ref, "DCIM/SAMPLES", "$base.$ext", format.toUShort(), false,
             null, 640, 424, stamp.format(DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")),
             "mock:$i", base)
     }
@@ -47,6 +47,7 @@ internal class FakeCameraPort(
 ) : UnavailableCameraPort(true) {
     override val events = MutableSharedFlow<CameraEvent>(extraBufferCapacity = 8)
     @Volatile private var caps: DeviceCaps? = null
+    private val removed = java.util.concurrent.ConcurrentHashMap.newKeySet<ObjectRef>()
     private fun current(): DeviceCaps = caps ?: throw CameraException(CameraError.Disconnected, "mock")
 
     override suspend fun open(target: Target, epoch: UUID): DeviceCaps {
@@ -70,12 +71,13 @@ internal class FakeCameraPort(
     override suspend fun handles(store: Store, scope: HandleScope): List<UInt> {
         if (store !in stores()) throw CameraException(CameraError.StaleEpoch, "mock.handles")
         if (scenario.emptyCard || scope is HandleScope.Children) return emptyList()
-        return ScenarioCatalog(store.epoch).handles
+        return ScenarioCatalog(store.epoch).handles.filterNot { ObjectRef(store.epoch, store.id, it) in removed }
     }
 
     override suspend fun info(ref: ObjectRef): RemoteFile {
         val device = current()
         if (device.storage.isEmpty() || scenario.emptyCard) throw CameraException(CameraError.NoCard, "mock")
+        if (ref in removed) throw CameraException(CameraError.StaleEpoch, "mock.removed")
         return ScenarioCatalog(device.epoch).file(ref)
     }
 
@@ -113,6 +115,13 @@ internal class FakeCameraPort(
         .putShort(0x0201).putShort(4).putInt(1).putInt(38)
         .putShort(0x0202).putShort(4).putInt(1).putInt(image.size)
         .putInt(0).put(image).array()
+
+    override suspend fun deleteOne(confirmed: ConfirmedObject): CommandResult {
+        val file = info(confirmed.ref)
+        check(!file.isProtected && file.fingerprint == confirmed.fingerprint && confirmed.consume())
+        check(removed.add(file.ref))
+        return CommandResult.Accepted
+    }
 
     override suspend fun close() { caps = null }
 }
