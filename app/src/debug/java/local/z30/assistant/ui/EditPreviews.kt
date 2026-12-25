@@ -4,13 +4,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import local.z30.assistant.edit.*
 import local.z30.assistant.ui.edit.ExportResults
 import local.z30.assistant.ui.theme.CameraTheme
 
-@Preview(widthDp = 320,heightDp = 640,fontScale = 1.5f)
+@LayoutMatrix
 @Composable private fun PartialBatchPreview() {
     val rows = List(3) { i ->
         Item(Source("sample$i","DSC_000$i.JPG","$i",Dimensions(4000,3000),1,false,false),
@@ -28,7 +27,7 @@ import local.z30.assistant.ui.theme.CameraTheme
     }
 }
 
-@Preview(widthDp = 390,heightDp = 844)
+@LayoutMatrix
 @Composable private fun EditorPreview() {
     val bitmap = remember {
         android.graphics.Bitmap.createBitmap(320,240,android.graphics.Bitmap.Config.ARGB_8888).apply {

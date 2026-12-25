@@ -12,7 +12,7 @@ import local.z30.assistant.ui.album.AlbumScreen
 import local.z30.assistant.ui.camera.CameraScreen
 import local.z30.assistant.ui.theme.CameraTheme
 
-@Preview(widthDp = 390, heightDp = 844)
+@LayoutMatrix
 @Composable
 private fun DisconnectedPreview() {
     CameraTheme { Surface { CameraScreen(false, {}, {}) } }
@@ -32,10 +32,10 @@ private fun DevicePreview(withCard: Boolean) {
     CameraTheme { Surface { ConnectedScreen(caps) {} } }
 }
 
-@Preview(widthDp = 390, heightDp = 844)
+@LayoutMatrix
 @Composable
 private fun ConnectedPreview() = DevicePreview(true)
 
-@Preview(widthDp = 320, heightDp = 640, fontScale = 1.5f)
+@LayoutMatrix
 @Composable
 private fun NoCardPreview() = DevicePreview(false)

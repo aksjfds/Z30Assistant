@@ -34,6 +34,10 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
     private val recovery = scope.async {
         for (t in dao.all()) {
             when (val phase = PublishRecovery.afterCrash(t)) {
+                Phase.Cancelled -> if (t.phase != Phase.Cancelled) {
+                    dao.update(t.next(phase,"取消后恢复"))
+                    storage.staging(t).delete()
+                }
                 Phase.Publishing -> reconcile(t)
                 Phase.Verifying -> runCatching { publish(t, t.activeKey?.startsWith("review:") == true) }.onFailure { fail(t, it) }
                 Phase.WaitingDevice -> {
@@ -241,7 +245,10 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
             e is InterruptedException -> "前台传输已中断"
             else -> old.phase.label + " · " + (error?.name ?: e.javaClass.simpleName)
         }
-        dao.change(old) { it.next(phase, reason) }
+        dao.change(old) { latest ->
+            if (latest.cancelled && latest.phase != Phase.Publishing) latest.next(Phase.Cancelled)
+            else latest.next(phase, reason)
+        }
         if (phase != Phase.NeedsReview) storage.staging(old).delete()
         if (error == CameraError.NoSpace) dao.all().filterNot { it.phase.terminal() }.map { it.batchId }.distinct().forEach { pause(it, true) }
     }

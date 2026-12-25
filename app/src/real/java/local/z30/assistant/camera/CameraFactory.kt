@@ -54,7 +54,10 @@ internal class RealCameraPort(private val links: Links) : UnavailableCameraPort(
 
     override suspend fun open(target: Target, epoch: UUID): DeviceCaps {
         if (target == Target.Simulated) throw CameraException(CameraError.WrongTarget, "real")
-        val lease = Resources { steps.value = it }
+        lateinit var lease: Resources
+        lease = Resources { step ->
+            synchronized(this) { if (owner === lease) steps.value = step }
+        }
         synchronized(this) {
             if (owner != null) throw CameraException(CameraError.Busy, "backend")
             owner = lease
@@ -69,7 +72,13 @@ internal class RealCameraPort(private val links: Links) : UnavailableCameraPort(
             }
             return caps
         } catch (e: Exception) {
-            close()
+            synchronized(this) {
+                if (owner === lease) {
+                    current = null
+                    owner = null
+                }
+            }
+            lease.close()
             throw e.asCameraFailure("connection")
         }
     }

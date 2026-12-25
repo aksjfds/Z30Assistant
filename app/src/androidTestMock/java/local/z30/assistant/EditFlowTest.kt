@@ -45,6 +45,27 @@ class EditFlowTest {
         rule.runOnIdle { assertFalse(vm.original) }
     }
 
+    @Test fun u07InvalidLutKeepsTheActiveStyle() {
+        val invalid = File.createTempFile("broken-",".cube",context.cacheDir)
+        try {
+            invalid.writeText("LUT_1D_SIZE 2")
+            val before = EditRecipe(style = "暖色",strength = 60)
+            val vm = rule.runOnUiThread {
+                EditModel((context as Z30Application).container,context).apply {
+                    sample = source
+                    base = Bitmap.createBitmap(480,320,Bitmap.Config.ARGB_8888)
+                    commit(before)
+                    tab = 5
+                }
+            }
+            rule.setContent { CameraTheme { Editor(vm,{},{}) } }
+            rule.runOnIdle { vm.cube(android.net.Uri.fromFile(invalid)) }
+            rule.waitUntil(5000) { !vm.importing }
+            rule.onNodeWithText("1D LUT",substring = true).assertExists()
+            rule.runOnIdle { assertEquals(before,vm.recipe) }
+        } finally { invalid.delete() }
+    }
+
     @Test fun u08ResultsKeepSuccessfulUris() {
         val items = List(3) { Item(source.copy(name = "$it.jpg",hash = "$it")) }
         val batch = Batch(items,EditRecipe(),"0",false,false,"Pictures/Z30",1)

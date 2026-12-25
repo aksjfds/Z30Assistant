@@ -58,7 +58,7 @@ class ShotCoordinator(private val sessions: CameraSessionManager) {
                             CommandResult.Accepted -> {
                                 accepted()
                                 withTimeoutOrNull(10_000L + (exposure + 9) / 10) {
-                                    port.confirm(before, hints, caps.polling)
+                                    port.confirm(epoch,before, hints, caps.polling)
                                 } ?: CaptureResult.UnknownOutcome
                             }
                         }
@@ -75,7 +75,7 @@ class ShotCoordinator(private val sessions: CameraSessionManager) {
         } finally { occupied.set(false) }
     }
 
-    private suspend fun CameraPort.confirm(before: Set<ObjectRef>, hints: Channel<Unit>, poll: Boolean): CaptureResult {
+    private suspend fun CameraPort.confirm(epoch: UUID,before: Set<ObjectRef>, hints: Channel<Unit>, poll: Boolean): CaptureResult {
         var interval = 500L
         var remaining = interval
         var previous = emptySet<ObjectRef>()
@@ -96,6 +96,8 @@ class ShotCoordinator(private val sessions: CameraSessionManager) {
                 }
             }
             if (!signal && remaining > 0) continue
+            if ((sessions.state.value as? SessionState.Ready)?.device?.epoch != epoch)
+                return CaptureResult.UnknownOutcome
             val now = snapshot()
             if (!now.containsAll(before)) return CaptureResult.UnknownOutcome
             val added = now - before
@@ -109,7 +111,7 @@ class ShotCoordinator(private val sessions: CameraSessionManager) {
                 if (files.isNotEmpty()) {
                     val groups = PairResolver.groups(files)
                     val refs = files.sortedBy { it.kind }.map { it.ref() }.toSet()
-                    return if (groups.size == 1 && files.none { it.kind == Kind.VIDEO })
+                    return if (refs == added && groups.size == 1 && files.none { it.kind == Kind.VIDEO })
                         CaptureResult.Confirmed(refs) else CaptureResult.Ambiguous(refs)
                 }
             }

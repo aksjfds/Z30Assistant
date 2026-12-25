@@ -60,16 +60,18 @@ class TransferService : Service() {
         updates?.cancel()
         updates = scope.launch {
             queue.tasks.combine(queue.progress) { rows, progress ->
-                val current = rows.firstOrNull { it.phase in setOf(Phase.Resolving, Phase.Copying, Phase.Verifying, Phase.Publishing) }
-                    ?: rows.firstOrNull { it.phase == Phase.Queued }
+                val current = QueuePolicy.notificationTask(rows)
                 current to progress
             }.collect { (t, progress) ->
                 if (t == null) return@collect
                 val count = progress?.takeIf { it.first == t.taskId }?.second
                 val bytes = if (count != null && count > 0) " · %.1f MB".format(count / 1e6) else ""
-                if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED)
-                    manager.notify(30, notification(t.filename() + " · " + t.phase.label + bytes, t))
+                val granted = Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (QueuePolicy.canNotify(Build.VERSION.SDK_INT,granted)) {
+                    try { manager.notify(30, notification(t.filename() + " · " + t.phase.label + bytes, t)) }
+                    catch (_: SecurityException) { queue.message.value = "通知授权已变更，请在传输页查看进度" }
+                }
             }
         }
         scope.launch {

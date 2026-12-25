@@ -2,6 +2,8 @@ package local.z30.assistant
 
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import local.z30.assistant.camera.*
 import local.z30.assistant.camera.model.*
 import local.z30.assistant.camera.model.Target
@@ -10,6 +12,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RealBindingsTest {
+    @Test fun lateFailureCannotCloseOrUpdateNewConnection() = runTest {
+        val slow = UUID.randomUUID()
+        val fresh = UUID.randomUUID()
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val released = mutableListOf<UUID>()
+        val port = RealCameraPort(object : Links {
+            override fun devices() = emptyList<UsbCandidate>()
+            override suspend fun connect(target: Target,epoch: UUID,resources: Resources,
+                                         emit: (CameraEvent) -> Unit): Pair<CameraPort,DeviceCaps> {
+                resources.own { released.add(epoch) }
+                if (epoch == slow) {
+                    started.complete(Unit)
+                    resume.await()
+                    resources.step(ConnectStep.UsbPermission)
+                    throw CameraException(CameraError.Disconnected,"old")
+                }
+                resources.step(ConnectStep.Storage)
+                val cards = listOf(Store(epoch,1u,100L,50L))
+                val backend = object : UnavailableCameraPort(false) {
+                    override suspend fun stores() = cards
+                }
+                return backend to readCaps(epoch,Backend.Mtp,null,"fixture",cards,setOf(0x1007,0x1008))
+            }
+        })
+        val old = async { runCatching { port.open(Target.UsbRead(1),slow) } }
+        started.await()
+        port.close()
+        port.open(Target.UsbRead(2),fresh)
+        resume.complete(Unit)
+        assertTrue(old.await().isFailure)
+        assertEquals(ConnectStep.Storage,port.steps.value)
+        assertEquals(fresh,port.stores().single().epoch)
+        assertEquals(listOf(slow),released)
+        port.close()
+        assertEquals(listOf(slow,fresh),released)
+    }
+
     @Test fun r03FallbackClosesFirstBackendBeforeOpeningSecond() = runTest {
         for (target in listOf(Target.UsbRead(1), Target.UsbControl(1))) {
             val trace = mutableListOf<String>()

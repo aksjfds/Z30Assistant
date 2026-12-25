@@ -2,6 +2,8 @@ package local.z30.assistant.camera
 
 import local.z30.assistant.camera.model.*
 import java.util.Locale
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 enum class Dial(val code: Int, val label: String, val type: Int) {
     ISO(0x500f,"ISO",4), APERTURE(0x5007,"光圈",4), SHUTTER(0x500d,"快门",6),
@@ -59,7 +61,9 @@ suspend fun CameraPort.applyDials(values: Map<Dial, CameraValue>): Map<Dial, Wri
     val results = linkedMapOf<Dial, WriteResult>()
     for (dial in Dial.entries) {
         val value = values[dial] ?: continue
+        currentCoroutineContext().ensureActive()
         val latest = properties().firstOrNull { it.id == dial.id }
+        currentCoroutineContext().ensureActive()
         results[dial] = if (dial.accepts(latest, value)) write(dial.id, value)
             else WriteResult.Failed(CameraError.Unsupported)
     }

@@ -55,7 +55,7 @@ class Storage(private val context: Context) : TransferStorage {
             if (hash(probe.uri.toString()) != bytes.inputStream().sha()) return false
         } finally { probe.delete() }
         val access = flags and (Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val transient = runCatching {
+        val transient = flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION == 0 || runCatching {
             context.contentResolver.takePersistableUriPermission(uri, access)
             context.contentResolver.persistedUriPermissions.none { it.uri == uri && it.isWritePermission && it.isReadPermission }
         }.getOrDefault(true)

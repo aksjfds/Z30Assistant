@@ -6,6 +6,27 @@ import java.nio.*
 import java.io.File
 
 class NefBoundsTest {
+    @Test fun r09NonSeekableProviderStagesOnceAndCanStop() {
+        val source = ByteArray(131073) { it.toByte() }
+        fun pipe() = object : java.io.FilterInputStream(source.inputStream()) {
+            override fun markSupported() = false
+            override fun reset(): Unit = error("not seekable")
+            override fun skip(n: Long): Long = error("not seekable")
+        }
+        val f = File.createTempFile("saf-test",".part")
+        try {
+            pipe().use { stageReadOnly(it,f) {} }
+            assertArrayEquals(source,f.readBytes())
+            var reads = 0
+            assertThrows(InterruptedException::class.java) {
+                pipe().use { stream -> stageReadOnly(stream,f) {
+                    if (++reads == 2) throw InterruptedException()
+                } }
+            }
+            assertEquals(65536L,f.length())
+        } finally { f.delete() }
+    }
+
     @Test fun endianCyclesAndInvalidRanges() {
         val f = File.createTempFile("nef-test",".nef")
         try {

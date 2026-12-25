@@ -28,6 +28,12 @@ class TransferRecoveryTest {
         assertFalse(PublishRecovery.duplicate(verified.copy(destination = "different"), done, "B"))
     }
 
+    @Test fun r06CancelledBeforeCrashCannotResumeOrPublish() {
+        for (phase in listOf(Phase.Resolving,Phase.Copying,Phase.Verifying))
+            assertEquals(Phase.Cancelled,PublishRecovery.afterCrash(verified.copy(phase = phase,cancelled = true)))
+        assertEquals(Phase.NeedsReview,PublishRecovery.afterCrash(verified.copy(phase = Phase.Publishing,cancelled = true)))
+    }
+
     @Test fun r06CrashBoundariesNeverRecreateAnUncertainTarget() {
         val intent = verified.copy(phase = Phase.Publishing, outputHash = "A")
         val registered = intent.copy(uri = "content://test/1")

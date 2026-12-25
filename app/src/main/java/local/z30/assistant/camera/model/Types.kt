@@ -95,7 +95,6 @@ sealed interface WriteResult {
 }
 
 sealed interface CaptureResult {
-    data object Accepted : CaptureResult
     data class Confirmed(val files: Set<ObjectRef>) : CaptureResult
     data class Ambiguous(val candidates: Set<ObjectRef>) : CaptureResult
     data class Rejected(val code: UShort) : CaptureResult

@@ -68,6 +68,22 @@ class QueueRunnerTest {
     private lateinit var targets: LocalTargets
     private lateinit var queue: QueueRunner
 
+    @Test fun cancelledVerifiedFileIsNeverPublishedOnStartup() = runTest {
+        val manager = CameraSessionManager(camera,backgroundScope,StandardTestDispatcher(testScheduler))
+        val target = LocalTargets(temp.root)
+        val source = MediaEntry("fixture","epoch",null,1,1,"DCIM","A.JPG","",
+            local.z30.assistant.catalog.Kind.JPEG,4,1,1,false,null,0x3801)
+        val task = TransferTask.create("fixture",0,source,"local",false)
+        val file = target.staging(task)
+        file.writeText("data")
+        dao.add(listOf(task.copy(bytes = file.length(),inputHash = file.inputStream().sha(),
+            phase = Phase.Verifying,cancelled = true)))
+        val runner = QueueRunner(dao,manager,target,backgroundScope)
+        assertEquals(Phase.Cancelled,runner.localRecord(task.taskId)?.phase)
+        assertFalse(file.exists())
+        assertFalse(File(temp.root,task.tempName+".saved").exists())
+    }
+
     @Test fun localPublicationRefusesSourceBeforeWriting() = runTest {
         val original = temp.newFile("original.jpg").apply { writeText("original") }
         val stage = temp.newFile("edit.jpg").apply { writeText("copy") }

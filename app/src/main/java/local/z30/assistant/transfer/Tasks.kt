@@ -77,7 +77,8 @@ interface TransferDao {
 }
 
 object PublishRecovery {
-    fun afterCrash(t: TransferTask): Phase = when (t.phase) {
+    fun afterCrash(t: TransferTask): Phase = if (t.cancelled && t.phase in
+        setOf(Phase.Queued,Phase.Resolving,Phase.Copying,Phase.Verifying)) Phase.Cancelled else when (t.phase) {
         Phase.Queued, Phase.Resolving, Phase.Copying -> Phase.WaitingDevice
         Phase.Verifying -> if (t.inputHash != null && t.bytes > 0) Phase.Verifying else Phase.WaitingDevice
         Phase.Publishing -> if (t.uri == null || t.outputHash == null) Phase.NeedsReview else Phase.Publishing

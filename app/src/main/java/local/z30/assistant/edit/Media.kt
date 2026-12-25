@@ -50,6 +50,20 @@ fun extractNef(input: File,out: File,active: () -> Unit) {
     } finally { work.delete() }
 }
 
+// Document providers can return pipes. Copy once before EXIF and TIFF random access.
+internal fun stageReadOnly(stream: java.io.InputStream,file: File,active: () -> Unit) {
+    file.outputStream().use { out ->
+        val buf = ByteArray(65536)
+        while (true) {
+            active()
+            val n = stream.read(buf)
+            if (n < 0) break
+            check(n > 0) { "读取原件没有进展" }
+            out.write(buf,0,n)
+        }
+    }
+}
+
 class Media(private val resolver: ContentResolver,private val dir: File) {
     fun <T> read(uri: Uri,name: String,temporary: Boolean,expected: String?,active: () -> Unit,
                  block: (Source,File) -> T): T {
@@ -58,15 +72,7 @@ class Media(private val resolver: ContentResolver,private val dir: File) {
         val jpeg = File(input.path+".jpg")
         try {
             checkNotNull(resolver.openInputStream(uri)) { "文件无法打开，请重新选择" }.use { stream ->
-                input.outputStream().use { out ->
-                    val buf = ByteArray(65536)
-                    while (true) {
-                        active()
-                        val n = stream.read(buf)
-                        if (n < 0) break
-                        out.write(buf,0,n)
-                    }
-                }
+                stageReadOnly(stream,input,active)
             }
             val hash = input.inputStream().sha()
             check(expected == null || expected == hash) { "内容已改变，请重新选择原文件" }

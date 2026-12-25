@@ -46,6 +46,23 @@ class AlbumFlowTest {
         rule.onNodeWithText("下载所选 2 组").assertExists()
     }
 
+    @Test fun u05BackFromConfirmationDoesNotRemoveTheFile() {
+        album("JPEG")
+        val epoch = (app.sessions.state.value as SessionState.Ready).device.epoch
+        val ref = ObjectRef(epoch,1u,1800u)
+        val before = runBlocking { app.sessions.info(ref) }
+        node("A01.file.1800").performClick()
+        node("A03.more").performScrollTo().performClick()
+        node("A03.delete").performClick()
+        node("A05.pick.1800").assertIsOff().performClick()
+        node("A05.next").performClick()
+        node("A05.confirm").assertIsEnabled()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("A05.confirm").fetchSemanticsNodes().isEmpty() }
+        assertEquals(before,runBlocking { app.sessions.info(ref) })
+    }
+
     @Test fun u05RecreationInvalidatesFinalConfirmation() {
         album("JPEG")
         val device = (app.sessions.state.value as SessionState.Ready).device

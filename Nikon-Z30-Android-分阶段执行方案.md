@@ -180,15 +180,13 @@ M4 已提交（`e7041a8`，基线 `ae276e8`）。勾选表示已实现源码、�
 
 ### M5 调色与导出
 
-M5 工作树记录（基线 `e7041a8`）。勾选表示源码和测试用例已接入并完成静态核对。GitHub Actions 未验证，尚未在设备上执行或检查布局。
+M5 已提交（`32256ff`，基线 `e7041a8`）。勾选表示源码和测试用例已接入并完成静态核对。GitHub Actions 未验证，尚未在设备上执行或检查布局。
 
 | 任务 | 实现与测试入口 | 验证边界 |
 |---|---|---|
 | M5-1 | EditScreen、Editor、Controls 和 CropPanel 对应 E01–E04。EditRecipe、CpuPipeline、Media、NefPreviewReader 实现几何、影调和内嵌 JPEG 读取。ColorMathTest、NefBoundsTest、EditFlowTest 检查方向、单位配方、色相边界、裁剪取消、按住对比和撤销。 | 仅处理可读取的内嵌图。Z30 实拍 NEF、裁剪触控精度与真实色彩待测。 |
 | M5-2 | StylesPanel、Styles、CubeReader 和 GpuPass 对应 E05。CubeReaderTest 覆盖强度、非法域及上限。ColorMathTest 检查 GPU 失败退路，EditFlowTest 检查 LUT 私有副本和缺失资源。许可文件位于 main/assets/licenses。 | 仍需验证驱动兼容性和逐通道误差。导出使用 CPU。 |
 | M5-3 | ExportScreen、EditModel、ExportQueue 和 QueueRunner 贯通 T03、E02 和 E06。ExportQueueTest 检查 20 张取消恢复与仅重试失败项。QueueRunnerTest 断言原件 URI 零写入。MockTransferTest 延伸至 R08，EditFlowTest 覆盖 U07、U08 及方向导出。EditPreviews 包含编辑器和部分失败场景。 | 批次保存输入摘要、JSON 配方、逐项状态和发布编号。临时授权失效须核对原件。SAF、低内存、旋转和进程恢复待验证。 |
-
-下一项 M6-1。按第 4 节检查跨阶段入口、异常分支和测试覆盖。
 
 参考开发方案第 2.8、4.9、4.11 节。先以 CPU 结果为基准，再接入 GPU 预览优化。
 
@@ -208,11 +206,26 @@ M5 工作树记录（基线 `e7041a8`）。勾选表示源码和测试用例已�
 
 ### M6 集成与交接
 
-- [ ] **M6-1　跨阶段回归与风险审查**　前置 M0–M5 已有实现或明确列出缺口。
+本轮以 `32256ff` 为基线。下列勾选仅记录源码审查、代码修复、回归用例和构建配置清点。已静态匹配开发方案第 5 节与本文件第 4 节的 57 个编号，并找到 C01–C05、S01–S04、A01–A05、T01–T04、E01–E06 共 24 个界面编号。编号匹配不代表功能实测通过。
+
+| 范围 | 代码与断言入口 | 本轮核对重点 |
+|---|---|---|
+| V01–V06 | FrameVectorTest、TransactionEngineTest、NikonControlTest、DeleteGuardTest、RemoteWorkflowTest | 控制与事件流、拆包与错帧、属性写前检查、事件去重、跨会话零删除和未知结果不补拍。CameraPort.capture 统一返回 CommandResult，ShotCoordinator 单独确认文件。 |
+| R01–R04 | MockBindingsTest、PairResolverTest、DeleteSessionTest、SampleDeleteTest、SessionRaceTest、RealBindingsTest、RemoteWorkflowTest | 目录计数、选择边界、过期确认、旧连接失败、换卡及迟到事件。旧连接不能关闭新后端。取消预设后不继续写属性。 |
+| R05–R07 | TransferRecoveryTest、PublicationTest、QueuePolicyTest、QueueRunnerTest | 输入和目标摘要、发布中断、旧通知及暂停意图。已取消的校验中任务恢复时只清理其私有暂存。 |
+| R08–R10 | MockTransferTest、NefBoundsTest、ProgramTest、RealBindingsTest、ColorMathTest、EditFlowTest、ExportQueueTest | 下载到调色导出、非随机访问输入、拒绝权限、后台中断、GPU 失败、原件不变与重试隔离。 |
+| U01–U04 | MockLaunchTest、RemoteFlowTest、AdvancedFlowTest、AlbumFlowTest | 模拟权限隔离、断开和重试、快门防重、旋转及 NEF 选择。迟到事件与无重复命令同时用 JVM 替身检查。 |
+| U05–U08 | AlbumFlowTest、PendingTransferUiTest、EditFlowTest、MockTransferTest | 删除返回与旋转、待核对状态、无效 LUT 保留配方、部分失败重试。超时零删除与撤权恢复另由队列和会话测试断言。 |
+
+`LayoutMatrix` 为 RootPreviews、TransferPreviews、EditPreviews 中的八个指定场景配置 320×640、390×844、844×390、840×1000 dp，各取 100%、150%、200% 字号。合计 96 个预览组合，尚未渲染。T01 的目录、筛选和任务列表共用滚动区域，减少小窗口下列表无空间的风险。
+
+`M6-2` 的构建证据见 README 的工程与验证部分。当前 Git 未配置远端，未获 Actions 记录。没有在本地编译、运行测试、生成 schema 或安装 APK。后续按提交号核对双变体构建、测试与 Lint 报告、合并 Manifest、Room v1 schema 和 SHA256SUMS。真机操作仅沿用开发方案第 6.3 节。真实删除保持关闭，机身未声明或无法复核的写操作保持受限。
+
+- [x] **M6-1　跨阶段回归与风险审查**　前置 M0–M5 已有实现或明确列出缺口。
   - 对照第 4 节逐项查找入口、业务实现、真实适配、测试断言。补齐 V01–V06、R01–R10、U01–U08。检查 8 个固定 Preview、4 种窗口尺寸与 3 种字号的布局覆盖。缺设备时记录布局源码检查范围，不填“视觉通过”。
   - **审查**：逐一追踪删除、快门、写参数、覆盖原件、会话串用、权限拒绝和中途退出。对每个已知缺陷补能再现的测试，再修复。无证据的分支保持受限。
 
-- [ ] **M6-2　构建链和交付清点**　前置 M6-1。
+- [x] **M6-2　构建链和交付清点**　前置 M6-1。
   - 核对两个 Manifest 的最终声明来源、依赖版本、许可证、APK 路径、测试源集、Room schema 和工作流过滤条件。更新 README 中的真实进度。对照第 5 节分别报告代码、云端和设备状态。
   - **审查**：有 CI 结果则核对对应提交与报告，未知则写“未验证”。没有手机时仅保留开发方案第 6.3 节的后续验证清单。不得补写虚构日志、签名包或实测图片。
 

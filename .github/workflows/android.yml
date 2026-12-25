@@ -36,6 +36,8 @@ jobs:
               exit 1
             fi
           done
+      - name: Inspect merged manifests and bundled licenses
+        run: python3 .github/scripts/verify_android.py apk
       - name: Compile mock instrumentation tests without running a device
         run: gradle --no-daemon --stacktrace :app:assembleMockDebugAndroidTest
       - name: Run JVM tests and lint
@@ -54,22 +56,8 @@ jobs:
             app/schemas/
           if-no-files-found: warn
           retention-days: 14
-      - name: Require nonempty passing JVM suites and Room schemas
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from xml.etree import ElementTree
-          for variant in ("Mock", "Real"):
-              root = Path(f"app/build/test-results/test{variant}DebugUnitTest")
-              cases = [case for report in root.glob("TEST-*.xml")
-                       for case in ElementTree.parse(report).iter("testcase")]
-              passed = [c for c in cases if all(c.find(t) is None for t in ("skipped","failure","error"))]
-              if not passed:
-                  raise SystemExit(f"No passing JVM tests for {variant}")
-              print(variant, len(passed), "passed")
-          if not any(Path("app/schemas").rglob("*.json")):
-              raise SystemExit("No Room schema exported")
-          PY
+      - name: Verify both JVM suites, instrumentation APK and Room tables
+        run: python3 .github/scripts/verify_android.py evidence
       - name: Check outputs and create checksums
         run: |
           cd app/build/outputs/apk

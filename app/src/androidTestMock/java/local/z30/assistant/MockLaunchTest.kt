@@ -36,6 +36,20 @@ class MockLaunchTest {
         assertEquals(initial, manager.state.value)
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun u01MockHasNoRealPermissionOrService() {
+        val ctx = rule.activity
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_SERVICES)
+        val real = setOf("RECORD_AUDIO","POST_NOTIFICATIONS","FOREGROUND_SERVICE_CONNECTED_DEVICE","CHANGE_NETWORK_STATE")
+        assertEquals(emptyList<String>(),info.requestedPermissions.orEmpty().filter { it.substringAfterLast('.') in real })
+        assertEquals(0,info.services.orEmpty().count { it.name.endsWith(".transfer.TransferService") })
+        rule.onNodeWithTag("C01.mock").performScrollTo().performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("C03").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("C03.disconnect").performScrollTo().performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("C01").fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun u01ConnectAndDisconnect() {
         rule.onNodeWithTag("C01.mock").performScrollTo().performClick()
         rule.waitUntil(5000) { rule.onAllNodesWithTag("C03").fetchSemanticsNodes().isNotEmpty() }

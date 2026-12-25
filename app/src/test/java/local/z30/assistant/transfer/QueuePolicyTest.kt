@@ -9,6 +9,16 @@ class QueuePolicyTest {
         Kind.JPEG,16,20,32,false,"card:content",0x3801)
     private val task = TransferTask.create("batch", 0, source, "old", false)
 
+    @Test fun r09NotificationDenialAndLocalExportsStayIsolated() {
+        assertFalse(QueuePolicy.canNotify(33,false))
+        assertTrue(QueuePolicy.canNotify(32,false))
+        assertTrue(QueuePolicy.canNotify(36,true))
+        val local = task.copy(source = source.copy(key = "local:1"),phase = Phase.Publishing)
+        assertNull(QueuePolicy.notificationTask(listOf(local)))
+        assertEquals(task,QueuePolicy.notificationTask(listOf(local,task)))
+        assertNull(QueuePolicy.notificationTask(listOf(task.copy(cancelled = true))))
+    }
+
     @Test fun reconnectRequiresUniqueReliableSource() {
         val new = source.copy(epoch = "b", handle = 2)
         assertEquals(new, QueuePolicy.rematch(source, listOf(new)))

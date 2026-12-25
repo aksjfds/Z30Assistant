@@ -22,6 +22,14 @@ data class TaskAddress(val batch: String, val task: String, val attempt: Int) {
 }
 
 object QueuePolicy {
+    fun canNotify(api: Int,granted: Boolean) = api < 33 || granted
+
+    fun notificationTask(rows: List<TransferTask>): TransferTask? {
+        val eligible = rows.filterNot { it.source.key.startsWith("local:") || it.cancelled }
+        return eligible.firstOrNull { it.phase in setOf(Phase.Resolving,Phase.Copying,Phase.Verifying,Phase.Publishing) }
+            ?: eligible.firstOrNull { it.phase == Phase.Queued && !it.pauseRequested }
+    }
+
     fun rematch(old: MediaEntry, candidates: List<MediaEntry>): MediaEntry? {
         if (old.device == null || old.fingerprint == null) return null
         return candidates.singleOrNull { f ->

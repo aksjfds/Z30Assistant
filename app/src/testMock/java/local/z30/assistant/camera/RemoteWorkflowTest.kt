@@ -18,6 +18,50 @@ class RemoteWorkflowTest {
         return sessions.open(Target.Simulated)
     }
 
+    @Test fun commandAcceptanceAloneCannotConfirmAFile() = runTest {
+        val backend: CameraPort = port
+        val caps = connect()
+        val ack: CommandResult = backend.capture(CaptureRequest(java.util.UUID.randomUUID(),caps.epoch,false,emptySet()))
+        assertEquals(CommandResult.Accepted,ack)
+        assertEquals(1,port.shots)
+        sessions.close()
+    }
+
+    @Test fun r04ChangedCardAndLateEventsCannotCompleteTheOldShot() = runTest {
+        val caps = connect()
+        val result = coordinator.shoot(caps.epoch,false) {
+            port.events.tryEmit(CameraEvent(caps.epoch,0x4005u,null,listOf(1u)))
+        }
+        assertEquals(CaptureResult.UnknownOutcome,result)
+        delay(2000)
+        val again = (sessions.state.value as SessionState.Ready).device
+        assertNotEquals(caps.epoch,again.epoch)
+        sessions.route(CameraEvent(caps.epoch,0x4002u,null,listOf(3004u)))
+        assertTrue(runCatching { coordinator.shoot(again.epoch,false) }.isFailure)
+        assertEquals(1,port.shots)
+        sessions.close()
+    }
+
+    @Test fun interruptedPresetCannotWriteAfterDescriptorRead() = runTest {
+        connect()
+        var writes = 0
+        val cancelled = object : CameraPort by port {
+            override suspend fun properties(): List<PropertyDescriptor> {
+                val descriptors = port.properties()
+                currentCoroutineContext().job.cancel()
+                return descriptors
+            }
+            override suspend fun write(property: PropertyId,value: CameraValue): WriteResult {
+                writes++
+                return WriteResult.Applied(value)
+            }
+        }
+        val iso = port.properties().first { it.id == Dial.ISO.id }.current
+        launch { cancelled.applyDials(mapOf(Dial.ISO to iso)) }.join()
+        assertEquals(0,writes)
+        sessions.close()
+    }
+
     @Test fun v04ValuesAreCheckedAgainForEachPresetStep() = runTest {
         connect()
         val old = port.properties().first { it.id == Dial.APERTURE.id }

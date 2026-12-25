@@ -2,7 +2,7 @@
 
 尼康 Z30 的个人 Android 工具。详细需求见 [开发方案](Nikon-Z30-Android-开发方案.md)。
 
-[分阶段执行方案](Nikon-Z30-Android-分阶段执行方案.md) 中的 M0 已提交（`5a0d896`），M1 已提交（`a11dc83`），M2 已提交（`cb134e2`）。M3 已提交（`ae276e8`）。M4 已提交（`e7041a8`）。M5 已接入本地调色、预设和单张及批量导出。GitHub Actions 未验证，USB、Wi-Fi 和 Android 系统交互待实机测试。
+[分阶段执行方案](Nikon-Z30-Android-分阶段执行方案.md) 中的 M0 已提交（`5a0d896`），M1 已提交（`a11dc83`），M2 已提交（`cb134e2`）。M3 已提交（`ae276e8`）。M4 已提交（`e7041a8`）。M5 已提交（`32256ff`）。M6 已完成一轮跨模块源码审查和交接清点。GitHub Actions 未验证，USB、Wi-Fi 和 Android 系统交互待实机测试。
 
 - 模拟版从相机页连接本地样本，共 2,000 个媒体对象。JPEG 按需生成，NEF 使用 TIFF 测试夹具，MOV 仅有目录信息和模拟缩略图。
 - 真实版由用户选择 USB 或相机热点。USB 优先使用系统 MTP，必要时尝试一次原始 PTP。Wi-Fi 要求先手动加入热点，命令与事件通道均绑定该网络。不会保存热点密码。
@@ -30,4 +30,12 @@
 
 - 公共代码位于 `app/src/main`，模拟版和真机版分别位于 `app/src/mock` 与 `app/src/real`。按功能落地时在 real 源集注册所需权限和服务。
 - [Android CI](.github/workflows/android.yml) 在 GitHub Actions 提供 JDK 17 和 Gradle 8.11.1，无需仓库内的 Gradle Wrapper。
-- CI 负责构建两个调试变体、执行 JVM 测试与 Lint、编译模拟版仪器测试。通过后可下载 `z30-debug` 和 `android-reports`。
+- 工作流由 push、pull_request 或手动触发，无分支及路径过滤。CI 构建 mockDebug 和 realDebug、运行两套 JVM 测试与 Lint，并编译 mock 仪器测试。仪器测试和 Compose Preview 需要另行运行。
+- [产物检查脚本](.github/scripts/verify_android.py) 使用 SDK 的 apkanalyzer 读取调试 APK 的最终 Manifest，检查应用 ID、权限、可选硬件、服务和接收器，核对 GPUImage 许可证。后续步骤检查关键 JVM 测试类、模拟仪器测试 APK 和 Room v1 的三张表。原有旧 JNI 库排除检查保留。
+- 成功构建的 `z30-debug` 包含两个调试 APK 和 SHA256SUMS。报告归档 `android-reports` 包含可用的测试、Lint、Room schema 和最终 Manifest。分支运行中途失败时部分证据可能不存在，保留期 14 天。当前没有已核对的 CI 结果或 APK。
+
+## M6 验证边界
+
+- 57 项功能与 24 个页面编号已静态对照。模拟删除仅处理确认选中的样本，真机删除继续禁用。快门响应和写卡确认分开处理，结果未知需要核对。参数写入限于当前机身提供的可写项。旧连接的失败回调只能释放自己的资源。
+- 传输恢复保留取消意图，进入发布的文件先核对归属。通知权限被拒时仍可从传输页管理任务。本地编辑和合成不参与相机传输通知。
+- [布局组合](app/src/debug/java/local/z30/assistant/ui/LayoutMatrix.kt) 覆盖八个固定场景、四种窗口和三种字号。尚未渲染。USB、Wi-Fi、系统权限、真实文件提供方、GPU、视频播放和相机控制均待实机验证。后续设备操作沿用开发方案第 6.3 节。

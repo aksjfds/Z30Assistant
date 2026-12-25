@@ -26,7 +26,7 @@ interface CameraPort {
     suspend fun properties(): List<PropertyDescriptor>
     suspend fun write(property: PropertyId, value: CameraValue): WriteResult
     suspend fun autofocus(): CommandResult
-    suspend fun capture(request: CaptureRequest): CaptureResult
+    suspend fun capture(request: CaptureRequest): CommandResult
     suspend fun deleteOne(confirmed: ConfirmedObject): CommandResult
     // Idempotent, including when aborting an in-flight open.
     suspend fun close()
@@ -53,7 +53,7 @@ internal open class UnavailableCameraPort(override val simulated: Boolean) : Cam
     override suspend fun properties(): List<PropertyDescriptor> = unsupported("properties")
     override suspend fun write(property: PropertyId, value: CameraValue): WriteResult = unsupported("write")
     override suspend fun autofocus(): CommandResult = unsupported("autofocus")
-    override suspend fun capture(request: CaptureRequest): CaptureResult = unsupported("capture")
+    override suspend fun capture(request: CaptureRequest): CommandResult = unsupported("capture")
     override suspend fun deleteOne(confirmed: ConfirmedObject): CommandResult = unsupported("delete")
     override suspend fun close() = Unit // No connection is ever opened in this implementation.
 }

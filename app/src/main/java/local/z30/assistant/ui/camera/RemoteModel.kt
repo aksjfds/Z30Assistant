@@ -181,7 +181,6 @@ class RemoteModel(private val app: AppContainer) : ViewModel() {
             is CaptureResult.Ambiguous -> "发现多组新文件，请核对机身"
             is CaptureResult.Rejected -> if (result.code.toInt() == 0xa002) "未合焦" else "拍摄被拒绝 · ${result.code.toString(16)}"
             CaptureResult.UnknownOutcome -> "结果未知，请检查机身"
-            CaptureResult.Accepted -> "拍摄指令已接收"
         }
         if (refs.isNotEmpty()) {
             app.catalog.reload()

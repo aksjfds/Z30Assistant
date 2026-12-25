@@ -161,7 +161,7 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
             val ordered = if (history) eligible.sortedByDescending { it.updated } else eligible
             val offset = ordered.groupBy { it.batchId }.entries.takeWhile { it.key != target.batchId }
                 .sumOf { it.value.size + 1 }
-            listState.scrollToItem(offset)
+            listState.scrollToItem(offset + 1)
         }
         jobs.focus.value = null
     }
@@ -177,51 +177,53 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: 
         text = { Text("共 ${rows.count { it.batchId == batch && !it.phase.terminal() }} 项，已保存文件保留。") },
         confirmButton = { TextButton({ scope.launch { jobs.cancel(UUID.fromString(batch)) }; cancelBatch = null }) { Text("取消本批") } },
         dismissButton = { TextButton({ cancelBatch = null }) { Text("返回") } })
-    Column(Modifier.fillMaxSize().testTag("T01").padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("传输", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton({ location = true }) { Text("保存位置") }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(folder.ifEmpty { "尚未选择保存目录" }, Modifier.weight(1f), maxLines = 2)
-            TextButton({ jobs.defaultSmall.value = !small }) { Text(if (small) "下次 · 压缩副本" else "下次 · 原片") }
-        }
-        if (askNotifications && Build.VERSION.SDK_INT >= 33) TextButton({
-            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        }) { Text("允许显示后台传输进度") }
-        if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
-        if (rows.isNotEmpty()) TextButton(onContinue, Modifier.testTag("T01.continue")) { Text("去相册选片") }
-        if (rows.isEmpty()) {
-            StatePanel(ImageVector.vectorResource(R.drawable.ic_transfer), stringResource(R.string.transfer_title),
-                stringResource(R.string.transfer_hint)) {
-                PrimaryAction(stringResource(R.string.go_album), "T01.continue", onContinue)
-            }
-        } else {
-            val active = rows.filterNot { it.phase.terminal() }
-            Row {
-                FilterChip(!history, { history = false }, label = { Text("进行中 ${active.size}") })
-                FilterChip(history, { history = true }, Modifier.testTag("T01.history"), label = { Text("历史") })
-            }
-            if (!history && active.isEmpty()) Text("已处理完毕，请查看历史")
-            val shown = if (history) rows.filter { it.phase.terminal() }.sortedByDescending { it.updated } else active
-            LazyColumn(Modifier.weight(1f), state = listState) {
-                shown.groupBy { it.batchId }.forEach { (key, list) ->
-                    val full = rows.filter { it.batchId == key }
-                    val paused = list.any { it.pauseRequested || it.phase == Phase.Paused }
-                    item(key) {
-                        Text(full.groupingBy { it.phase.label }.eachCount().entries.joinToString(" · ") { "${it.key} ${it.value}" },
-                            style = MaterialTheme.typography.labelLarge)
-                        if (!history) Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            TextButton({ scope.launch { jobs.pause(key, !paused); if (paused) app.runTransfers() } }, Modifier.testTag("T01.pause")) {
-                                Text(if (paused) "继续" else "当前文件完成后暂停")
-                            }
-                            TextButton({ cancelBatch = key }) { Text("取消本批") }
-                        }
-                    }
-                    items(list, key = { it.taskId }) { t ->
-                        TaskRow(t, progress?.takeIf { it.first == t.taskId }?.second ?: t.bytes, rate) { id = t.taskId }
-                    }
+    val active = rows.filterNot { it.phase.terminal() }
+    val shown = if (history) rows.filter { it.phase.terminal() }.sortedByDescending { it.updated } else active
+    LazyColumn(Modifier.fillMaxSize().testTag("T01").padding(horizontal = 16.dp),state = listState) {
+        item("transfer-header") {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("传输", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton({ location = true }) { Text("保存位置") }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(folder.ifEmpty { "尚未选择保存目录" }, Modifier.weight(1f), maxLines = 2)
+                    TextButton({ jobs.defaultSmall.value = !small }) { Text(if (small) "下次 · 压缩副本" else "下次 · 原片") }
+                }
+                if (askNotifications && Build.VERSION.SDK_INT >= 33) TextButton({
+                    notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }) { Text("允许显示后台传输进度") }
+                if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
+                if (rows.isNotEmpty()) TextButton(onContinue, Modifier.testTag("T01.continue")) { Text("去相册选片") }
+                if (rows.isEmpty()) {
+                    StatePanel(ImageVector.vectorResource(R.drawable.ic_transfer), stringResource(R.string.transfer_title),
+                        stringResource(R.string.transfer_hint)) {
+                        PrimaryAction(stringResource(R.string.go_album), "T01.continue", onContinue)
+                    }
+                } else {
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        FilterChip(!history, { history = false }, label = { Text("进行中 ${active.size}") })
+                        FilterChip(history, { history = true }, Modifier.testTag("T01.history"), label = { Text("历史") })
+                    }
+                    if (!history && active.isEmpty()) Text("已处理完毕，请查看历史")
+                }
+            }
+        }
+        shown.groupBy { it.batchId }.forEach { (key, list) ->
+            val full = rows.filter { it.batchId == key }
+            val paused = list.any { it.pauseRequested || it.phase == Phase.Paused }
+            item(key) {
+                Text(full.groupingBy { it.phase.label }.eachCount().entries.joinToString(" · ") { "${it.key} ${it.value}" },
+                    style = MaterialTheme.typography.labelLarge)
+                if (!history && list.any { !it.source.key.startsWith("local:") && it.phase != Phase.NeedsReview }) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton({ scope.launch { jobs.pause(key, !paused); if (paused) app.runTransfers() } }, Modifier.testTag("T01.pause")) {
+                        Text(if (paused) "继续" else "当前文件完成后暂停")
+                    }
+                    TextButton({ cancelBatch = key }) { Text("取消本批") }
+                }
+            }
+            items(list, key = { it.taskId }) { t ->
+                TaskRow(t, progress?.takeIf { it.first == t.taskId }?.second ?: t.bytes, rate) { id = t.taskId }
             }
         }
     }
