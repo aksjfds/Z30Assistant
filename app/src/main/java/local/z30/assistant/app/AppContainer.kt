@@ -41,6 +41,8 @@ class AppContainer(context: Context) {
         }
     }
     val sessions = CameraSessionManager(CameraFactory.create(app), history = history, now = clock::monotonicMillis)
+    val remoteSummary = kotlinx.coroutines.flow.MutableStateFlow<Pair<java.util.UUID,List<local.z30.assistant.camera.model.PropertyDescriptor>>?>(null)
+    val shots = local.z30.assistant.camera.ShotCoordinator(sessions)
     val openTransfer = kotlinx.coroutines.flow.MutableStateFlow(false)
     val transfers by lazy { QueueRunner(database.tasks(), sessions, Storage(app), scope) }
     val catalog by lazy { CatalogRepository(sessions, database.catalog()) }

@@ -48,15 +48,16 @@ class CameraSessionManager(
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            port.events.collect { event ->
-                val active = (changes.value as? SessionState.Ready)?.device ?: return@collect
-                if (!router.accept(active.epoch, event)) return@collect
-                when (event.code.toInt()) {
-                    LINK_LOST -> lost(active)
-                    0x4004, 0x4005 -> lost(active) // renew epoch and storage capability snapshot
-                    else -> notifications.tryEmit(event)
-                }
-            }
+            port.events.collect { route(it) }
+        }
+    }
+
+    internal suspend fun route(event: CameraEvent) {
+        val active = (changes.value as? SessionState.Ready)?.device ?: return
+        if (!router.accept(active.epoch, event)) return
+        when (event.code.toInt()) {
+            LINK_LOST, 0x4004, 0x4005 -> lost(active)
+            else -> notifications.tryEmit(event)
         }
     }
 
@@ -208,6 +209,12 @@ class CameraSessionManager(
             throw failure
         }
     }
+
+    internal suspend fun <T> remote(epoch: UUID, block: suspend CameraPort.() -> T): T =
+        read(epoch) {
+            if (active(epoch).backend == Backend.Mtp) throw CameraException(CameraError.Unsupported, "remote.mtp")
+            block()
+        }
 
     // Preparation never sends a delete. A backend switch invalidates the entire detail snapshot.
     internal suspend fun prepareDeletion(files: List<RemoteFile>): List<RemoteFile> {

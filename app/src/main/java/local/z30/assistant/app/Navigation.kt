@@ -102,10 +102,22 @@ fun Z30Navigation(container: AppContainer) {
             modifier = Modifier.padding(padding).consumeWindowInsets(padding)
         ) {
             composable(Tab.Camera.route) {
+                val latest by container.remoteSummary.collectAsStateWithLifecycle()
+                val running by container.transfers.running.collectAsStateWithLifecycle()
+                var disconnect by remember { mutableStateOf(false) }
+                if (disconnect) AlertDialog(onDismissRequest = { disconnect = false },
+                    title = { Text("断开连接？") }, text = { Text("当前文件需重新下载") },
+                    confirmButton = { TextButton({ disconnect = false; vm.disconnect() }) { Text("断开连接") } },
+                    dismissButton = { TextButton({ disconnect = false }) { Text("继续传输") } })
                 CameraScreen(
+                    summary = latest?.takeIf { it.first == (session as? SessionState.Ready)?.device?.epoch }
+                        ?.second?.mapNotNull { p ->
+                            local.z30.assistant.camera.Dial.entries.find { it.id == p.id }?.let { it.label + " " + it.display(p.current) }
+                        }?.joinToString("  ").orEmpty(),
                     mock = mock, session = session, last = container.sessions.lastMethod,
                     onGuide = { nav.navigate("camera/connect/" + it.name) { launchSingleTop = true } },
-                    onConnect = vm::connectSample, onDisconnect = vm::disconnect, onBrowse = { nav.select(Tab.Album) }
+                    onConnect = vm::connectSample, onDisconnect = { if (running) disconnect = true else vm.disconnect() }, onBrowse = { nav.select(Tab.Album) },
+                    onRemote = { nav.navigate("camera/remote") { launchSingleTop = true } }
                 )
             }
             composable("camera/connect/{method}") { page ->
@@ -116,6 +128,9 @@ fun Z30Navigation(container: AppContainer) {
                 } else {
                     LaunchedEffect(page) { nav.popBackStack() }
                 }
+            }
+            composable("camera/remote") {
+                RemoteScreen(container) { nav.popBackStack() }
             }
             composable(Tab.Album.route) { AlbumScreen(container, { nav.select(Tab.Transfer) }) { nav.select(Tab.Camera) } }
             composable(Tab.Transfer.route) { TransferScreen(container) { nav.select(Tab.Album) } }

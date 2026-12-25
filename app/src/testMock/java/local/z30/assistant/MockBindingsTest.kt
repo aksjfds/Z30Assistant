@@ -25,6 +25,7 @@ class MockBindingsTest {
         assertEquals(1400, files.map { it.groupKey }.distinct().size)
         assertEquals(mapOf("JPG" to 1200, "NEF" to 700, "MOV" to 100),
             files.groupingBy { it.name.substringAfterLast('.') }.eachCount())
-        assertEquals(CameraError.Unsupported, (runCatching { port.autofocus() }.exceptionOrNull() as CameraException).error)
+        assertEquals(CommandResult.Accepted, port.autofocus())
+        assertEquals(0, port.shots)
     }
 }

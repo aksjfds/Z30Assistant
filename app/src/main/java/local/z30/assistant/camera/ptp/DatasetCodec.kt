@@ -72,8 +72,9 @@ object DatasetCodec {
     }
 
     fun store(bytes: ByteArray, epoch: UUID, id: UInt) = with(LeReader(bytes)) {
-        skip(6)
-        val result = Store(epoch, id, capacity(), capacity())
+        skip(4)
+        val writable = u16() == 0
+        val result = Store(epoch, id, capacity(), capacity(), writable)
         skip(4)
         text()
         text()
@@ -115,6 +116,7 @@ object DatasetCodec {
         val form = u8()
         val range = if (form == 1) ValueRange(value(type), value(type), value(type)) else null
         val options = if (form == 2) List(u16()) { value(type) } else emptyList()
+        frame(remaining == 0 && form in 0..2, "property.form")
         PropertyDescriptor(code, current, write && (range != null || options.isNotEmpty()), options, range, initial)
     }
 

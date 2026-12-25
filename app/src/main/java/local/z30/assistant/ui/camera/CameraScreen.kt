@@ -23,10 +23,10 @@ enum class Guide(val title: Int, val icon: Int, val hint: Int, val steps: Int) {
 @Composable
 fun CameraScreen(
     mock: Boolean, onGuide: (Guide) -> Unit, onConnect: () -> Unit,
-    session: SessionState = SessionState.Idle, last: Backend? = null, onDisconnect: () -> Unit = {}, onBrowse: () -> Unit = {}
+    session: SessionState = SessionState.Idle, last: Backend? = null, onDisconnect: () -> Unit = {}, onBrowse: () -> Unit = {}, onRemote: () -> Unit = {}, summary: String = ""
 ) {
     if (session is SessionState.Ready) {
-        ConnectedScreen(session.device, onBrowse, onDisconnect)
+        ConnectedScreen(session.device, onBrowse, onRemote, summary, onDisconnect)
         return
     }
     PageScaffold("C01", stringResource(R.string.camera)) {

@@ -20,6 +20,9 @@ interface CameraPort {
     suspend fun info(ref: ObjectRef): RemoteFile
     suspend fun thumb(ref: ObjectRef): ByteArray?
     suspend fun copyOriginal(ref: ObjectRef, sink: OutputTarget, progress: (Long) -> Unit): CopyResult
+    suspend fun captureStores(): List<Store> = stores()
+    fun controls(): ControlCaps = ControlCaps()
+    suspend fun pollEvents(): List<CameraEvent> = emptyList()
     suspend fun properties(): List<PropertyDescriptor>
     suspend fun write(property: PropertyId, value: CameraValue): WriteResult
     suspend fun autofocus(): CommandResult

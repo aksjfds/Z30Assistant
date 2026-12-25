@@ -27,8 +27,8 @@ class ByteChannel(val input: InputStream, private val output: OutputStream, val 
     override fun close() = shutdown()
 }
 
-data class Operation(val code: Int, val params: List<UInt> = emptyList(), val input: Boolean = true) {
-    init { require(params.size <= 5) }
+data class Operation(val code: Int, val params: List<UInt> = emptyList(), val input: Boolean = true, val payload: ByteArray? = null) {
+    init { require(params.size <= 5); require(payload == null || (!input && code == 0x1016 && payload.size in setOf(2,4))) }
 }
 
 interface Wire : Closeable {
@@ -56,6 +56,11 @@ class UsbContainerCodec(private val channel: ByteChannel) : Wire {
             u16(1); u16(op.code); u32(tid)
             op.params.forEach { u32(it) }
         }.toByteArray())
+        op.payload?.let { bytes ->
+            channel.writeAll(LeWriter().apply {
+                u32((12 + bytes.size).toUInt()); u16(2); u16(op.code); u32(tid); write(bytes)
+            }.toByteArray())
+        }
         var length: Long? = null
         while (true) {
             val header = LeReader(channel.readExactly(12))
@@ -153,7 +158,11 @@ class PtpIpCodec private constructor(private val cmd: ByteChannel, private val e
     }
 
     override fun exchange(op: Operation, tid: UInt, receive: (ByteArray, Int) -> Unit): Long? {
-        cmd.writeAll(operationPacket(op, tid))
+        cmd.writeAll(operationPacket(op, tid, out = op.payload != null))
+        op.payload?.let { bytes ->
+            cmd.writeAll(packet(9) { u32(tid); u32(bytes.size.toUInt()); u32(0u) })
+            cmd.writeAll(packet(12) { u32(tid); write(bytes) })
+        }
         var started = false
         var ended = false
         var length: Long? = null

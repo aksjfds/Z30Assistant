@@ -52,7 +52,7 @@ internal fun ConnectionStatus(session: SessionState, stop: () -> Unit) {
 }
 
 @Composable
-fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, disconnect: () -> Unit) {
+fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, remote: () -> Unit = {}, summary: String = "", disconnect: () -> Unit) {
     PageScaffold("C03", stringResource(R.string.camera)) {
         Text(device.model, style = MaterialTheme.typography.headlineMedium)
         if (device.recognized && device.backend != Backend.Simulated) Text("已识别上次连接的相机")
@@ -61,7 +61,7 @@ fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, disconnect: () 
             Backend.UsbPtp -> "USB · PTP"
             Backend.PtpIp -> "Wi-Fi · PTP/IP"
             Backend.Simulated -> "本地样本"
-        } + "  /  只读")
+        } + if (device.backend == Backend.Mtp) "  /  只读" else "  /  已连接")
         device.fallbackReason?.let { Text("已切换到备用只读方式 · $it") }
         if (device.storage.isNotEmpty()) {
             val readable = device.availability(Capability.ListFiles).status
@@ -74,6 +74,9 @@ fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, disconnect: () 
             Text("存储卡 ${index + 1}  ·  可用 $free")
         }
         if (device.storage.isNotEmpty()) PrimaryAction("浏览相册", "C03.browse", browse)
+        if (device.backend == Backend.Mtp) Text("进入遥控后读取拍摄参数")
+        if (summary.isNotBlank()) Text(summary)
+        TextButton(remote, Modifier.testTag("C03.remote")) { Text("遥控拍摄") }
         PrimaryAction("断开连接", "C03.disconnect", disconnect)
     }
 }

@@ -32,7 +32,7 @@ data class DeviceCaps(
 }
 
 data class ObjectRef(val epoch: UUID, val storageId: UInt, val handle: UInt)
-data class Store(val epoch: UUID, val id: UInt, val capacity: Long?, val free: Long?)
+data class Store(val epoch: UUID, val id: UInt, val capacity: Long?, val free: Long?, val writable: Boolean = false)
 
 sealed interface HandleScope {
     data object All : HandleScope

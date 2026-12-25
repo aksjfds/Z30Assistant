@@ -101,6 +101,18 @@ class FrameVectorTest {
         assertEquals(-333L, LeReader(hex("B3 FE")).value(3).raw)
     }
 
+    @Test fun v04ProductionIpOutputMatchesFixedVector() {
+        val ok = f("IP_OK").clone().apply { this[10] = 8 }
+        val cmd = ScriptedTransport(f("IP_ACK") + ok)
+        val evt = ScriptedTransport(f("IP_EVT_ACK"))
+        PtpIpCodec.connect(cmd.channel,guid,"Z") { evt.channel }.use {
+            it.exchange(Operation(0x1016,listOf(0x500fu),false,hex("90 01")),8u) { _,_ -> fail() }
+        }
+        assertArrayEquals(f("IP_INIT") + f("IP_SET_ISO") +
+            hex("14 00 00 00 09 00 00 00 08 00 00 00 02 00 00 00 00 00 00 00") +
+            hex("0E 00 00 00 0C 00 00 00 08 00 00 00 90 01"), cmd.sent.toByteArray())
+    }
+
     @Test fun v05DuplicateAddedAndTruncatedNikonEvents() {
         val epoch = UUID.randomUUID()
         val bytes = hex("01 00 02 40 78 56 34 12")

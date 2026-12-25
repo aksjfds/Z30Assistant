@@ -26,12 +26,15 @@ fun readCaps(epoch: UUID, backend: Backend, firmware: String?, identity: String?
             Capability.ListFiles -> 0x1007 in ops && 0x1008 in ops
             Capability.Thumbnail -> 0x100A in ops
             Capability.Download -> 0x1009 in ops
-            Capability.Events -> backend == Backend.PtpIp || backend == Backend.Simulated
+            Capability.Events -> backend == Backend.PtpIp || backend == Backend.Simulated || 0x90c7 in ops
+            Capability.Autofocus -> backend != Backend.Mtp && 0x90c1 in ops
+            Capability.Capture -> backend != Backend.Mtp && (0x9207 in ops || 0x100e in ops) &&
+                stores.any { it.writable && it.free != 0L }
             else -> false
         }
         when {
             !supported -> Availability(Support.Unavailable, "read-only backend")
-            stores.isEmpty() && cap != Capability.Events -> Availability(Support.Unavailable, "no card")
+            stores.isEmpty() && cap !in setOf(Capability.Events, Capability.Autofocus) -> Availability(Support.Unavailable, "no card")
             else -> Availability(Support.Declared)
         }
     }

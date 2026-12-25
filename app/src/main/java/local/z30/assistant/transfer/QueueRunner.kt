@@ -14,6 +14,13 @@ import local.z30.assistant.catalog.*
 class QueueRunner(private val dao: TransferDao, private val sessions: CameraSessionManager,
                   val storage: TransferStorage, private val scope: CoroutineScope) : TransferExecutor {
     private val lock = Mutex()
+    @Volatile private var remoteRequested = false
+    suspend fun reserveRemote() {
+        remoteRequested = true
+        lock.withLock { recovery.await() }
+    }
+    fun releaseRemote() { remoteRequested = false }
+
     private val stopped = ConcurrentHashMap.newKeySet<String>()
     val tasks = dao.observe().stateIn(scope, SharingStarted.Eagerly, emptyList())
     val progress = MutableStateFlow<Pair<String, Long>?>(null)
@@ -42,7 +49,7 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
     suspend fun deleteSamples(files: List<RemoteFile>, guard: DeleteGuard,
                               report: (List<String>) -> Unit = {}): List<String> = admission.withLock {
         recovery.await()
-        check(sessions.simulated)
+        check(sessions.simulated && !remoteRequested)
         val busy = dao.all()
         val result = mutableListOf<String>()
         var stop = false
@@ -124,6 +131,7 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         running.value = true
         try {
             while (true) {
+                if (remoteRequested) break
                 val t = dao.next() ?: break
                 if (foregroundOnly && !visible) {
                     dao.pauseBatch(t.batchId, true)

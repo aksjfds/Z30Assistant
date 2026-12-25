@@ -74,6 +74,13 @@ internal class RealCameraPort(private val links: Links) : UnavailableCameraPort(
         }
     }
 
+    override suspend fun captureStores() = active().captureStores()
+    override fun controls() = active().controls()
+    override suspend fun pollEvents() = active().pollEvents()
+    override suspend fun properties() = active().properties()
+    override suspend fun write(property: PropertyId, value: CameraValue) = active().write(property, value)
+    override suspend fun autofocus() = active().autofocus()
+    override suspend fun capture(request: CaptureRequest) = active().capture(request)
     override suspend fun stores() = active().stores()
     override suspend fun handles(store: Store, scope: HandleScope) = active().handles(store, scope)
     override suspend fun info(ref: ObjectRef) = active().info(ref)

@@ -19,8 +19,9 @@ class TransactionEngine(private val wire: Wire) : Closeable {
 
     private fun request(op: Operation, receive: (ByteArray, Int) -> Unit): Long? = lock.withLock {
         if (closed || counter == UInt.MAX_VALUE) throw CameraException(CameraError.Disconnected, "transaction")
-        // Keep M1 read-only at the actual dispatch boundary.
-        require(op.code in setOf(0x1001,0x1002,0x1003,0x1004,0x1005,0x1007,0x1008,0x1009,0x100a,0x1014,0x1015))
+        // Control operations can only enter through the typed validation below.
+        require(op.code in setOf(0x1001,0x1002,0x1003,0x1004,0x1005,0x1007,0x1008,0x1009,0x100a,
+            0x1014,0x1015,0x90ca,0x9439,0x90c7,0x1016,0x90c1,0x90c8,0x9207,0x100e))
         val tid = if (op.code == 0x1002) 0u else counter++
         try {
             wire.exchange(op, tid, receive)
@@ -36,13 +37,25 @@ class TransactionEngine(private val wire: Wire) : Closeable {
     }
 
     fun data(code: Int, vararg arguments: Long): ByteArray {
-        require(code != 0x1009)
+        require(code in setOf(0x1001,0x1004,0x1005,0x1007,0x1008,0x100a,0x1014,0x1015,0x90ca,0x9439,0x90c7))
         val bytes = ByteArrayOutputStream()
         request(Operation(code, arguments.map { it.toUInt() })) { block, n ->
             frame(n <= 32 * 1024 * 1024 - bytes.size(), "dataset.size")
             bytes.write(block, 0, n)
         }
         return bytes.toByteArray()
+    }
+
+    internal fun command(op: Operation) {
+        require(!op.input && when (op.code) {
+            0x1016 -> Dial.entries.any { op.params == listOf(it.code.toUInt()) &&
+                op.payload?.size == (if (it.type == 6) 4 else 2) }
+            0x90c1, 0x90c8 -> op.params.isEmpty()
+            0x9207 -> op.params == listOf(0xfffffffeu,0u) || op.params == listOf(UInt.MAX_VALUE,0u)
+            0x100e -> op.params == listOf(0u,0u)
+            else -> false
+        })
+        request(op) { _, _ -> frame(false) }
     }
 
     fun start(): DeviceInfo {
@@ -95,10 +108,25 @@ internal class PtpOperations(private val engine: TransactionEngine, private val 
                              private val step: (ConnectStep) -> Unit = {}) :
     UnavailableCameraPort(false) {
     private lateinit var device: DeviceCaps
+    private lateinit var control: NikonControl
+    override fun controls() = control.caps
+    override suspend fun properties() = control.properties()
+    override suspend fun pollEvents() = control.events()
+    override suspend fun write(property: PropertyId, value: CameraValue) = control.write(property, value)
+    override suspend fun autofocus() = control.focus()
+    override suspend fun captureStores(): List<Store> {
+        val ids = DatasetCodec.ids(engine.data(0x1004)).filter { it and 0xffffu != 0u }
+        if (ids.toSet() != device.storage.map { it.id }.toSet())
+            throw CameraException(CameraError.StaleEpoch, "capture.cardChanged")
+        return ids.map { DatasetCodec.store(engine.data(0x1005,it.toLong()),device.epoch,it) }
+    }
+
+    override suspend fun capture(request: CaptureRequest) = control.capture(request)
 
     override suspend fun open(target: local.z30.assistant.camera.model.Target, epoch: UUID): DeviceCaps {
         val info = engine.start()
         val identity = z30Identity(info.maker, info.model, info.serial)
+        control = NikonControl(engine, info, epoch)
         step(ConnectStep.Storage)
         val stores = try {
             DatasetCodec.ids(engine.data(0x1004)).filter { it and 0xffffu != 0u }.map { id ->
