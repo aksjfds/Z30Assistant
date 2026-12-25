@@ -1,0 +1,86 @@
+name: Android CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.11.1'
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+      - name: Compile both variants
+        run: gradle --no-daemon --stacktrace :app:assembleMockDebug :app:assembleRealDebug
+      - name: Verify GPUImage native library exclusion
+        run: |
+          for apk in app/build/outputs/apk/{mock,real}/debug/*.apk; do
+            unzip -Z1 "$apk" > "$RUNNER_TEMP/z30-entries.txt"
+            if grep -q '/libyuv-decoder\.so$' "$RUNNER_TEMP/z30-entries.txt"; then
+              echo "Unexpected GPUImage JNI library in $apk"
+              exit 1
+            fi
+          done
+      - name: Compile mock instrumentation tests without running a device
+        run: gradle --no-daemon --stacktrace :app:assembleMockDebugAndroidTest
+      - name: Run JVM tests and lint
+        run: |
+          gradle --no-daemon --continue --stacktrace \
+            :app:testMockDebugUnitTest :app:testRealDebugUnitTest \
+            :app:lintMockDebug :app:lintRealDebug
+      - name: Archive test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+            app/schemas/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Require nonempty passing JVM suites and Room schemas
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          for variant in ("Mock", "Real"):
+              root = Path(f"app/build/test-results/test{variant}DebugUnitTest")
+              cases = [case for report in root.glob("TEST-*.xml")
+                       for case in ElementTree.parse(report).iter("testcase")]
+              passed = [c for c in cases if all(c.find(t) is None for t in ("skipped","failure","error"))]
+              if not passed:
+                  raise SystemExit(f"No passing JVM tests for {variant}")
+              print(variant, len(passed), "passed")
+          if not any(Path("app/schemas").rglob("*.json")):
+              raise SystemExit("No Room schema exported")
+          PY
+      - name: Check outputs and create checksums
+        run: |
+          cd app/build/outputs/apk
+          sha256sum mock/debug/*.apk real/debug/*.apk > SHA256SUMS
+      - name: Archive debug APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: z30-debug
+          path: |
+            app/build/outputs/apk/mock/debug/*.apk
+            app/build/outputs/apk/real/debug/*.apk
+            app/build/outputs/apk/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
