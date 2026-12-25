@@ -211,7 +211,7 @@ fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, chrome: (Boo
                 } else {
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         FilterChip(!history, { history = false }, label = { Text("进行中 ${active.size}") })
-                        FilterChip(history, { history = true }, Modifier.testTag("T01.history"), label = { Text("历史") })
+                        FilterChip(history, { history = true }, modifier = Modifier.testTag("T01.history"), label = { Text("历史") })
                     }
                     if (!history && active.isEmpty()) Text("已处理完毕，请查看历史")
                 }

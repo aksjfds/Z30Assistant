@@ -215,7 +215,7 @@ fun AlbumScreen(app: AppContainer? = null, onTransfer: () -> Unit = {}, chrome: 
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         (listOf<Kind?>(null) + Kind.entries).forEach { k ->
-            FilterChip(kind == k, { change(k) }, Modifier.testTag("format.${k?.name}"), label = { Text(k?.label ?: "全部") })
+            FilterChip(kind == k, { change(k) }, modifier = Modifier.testTag("format.${k?.name}"), label = { Text(k?.label ?: "全部") })
         }
     }
 }
