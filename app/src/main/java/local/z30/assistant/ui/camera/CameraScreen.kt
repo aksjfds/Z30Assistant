@@ -10,6 +10,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import local.z30.assistant.R
+import local.z30.assistant.camera.SessionState
+import local.z30.assistant.camera.model.Backend
 import local.z30.assistant.ui.components.*
 import local.z30.assistant.ui.theme.Dimensions
 
@@ -19,7 +21,14 @@ enum class Guide(val title: Int, val icon: Int, val hint: Int, val steps: Int) {
 }
 
 @Composable
-fun CameraScreen(mock: Boolean, onGuide: (Guide) -> Unit, onConnect: () -> Unit) {
+fun CameraScreen(
+    mock: Boolean, onGuide: (Guide) -> Unit, onConnect: () -> Unit,
+    session: SessionState = SessionState.Idle, last: Backend? = null, onDisconnect: () -> Unit = {}
+) {
+    if (session is SessionState.Ready) {
+        ConnectedScreen(session.device, onDisconnect)
+        return
+    }
     PageScaffold("C01", stringResource(R.string.camera)) {
         Column(
             Modifier.widthIn(max = 560.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -30,6 +39,8 @@ fun CameraScreen(mock: Boolean, onGuide: (Guide) -> Unit, onConnect: () -> Unit)
                 Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary
             )
             Text(stringResource(R.string.connect_title), style = MaterialTheme.typography.titleLarge)
+            ConnectionStatus(session, onDisconnect)
+            if (session is SessionState.Retrying || session is SessionState.Opening) return@Column
             if (mock) {
                 Text(stringResource(R.string.mock_info))
                 PrimaryAction(stringResource(R.string.mock_connect), "C01.mock", onConnect)
@@ -41,17 +52,8 @@ fun CameraScreen(mock: Boolean, onGuide: (Guide) -> Unit, onConnect: () -> Unit)
                         stringResource(guide.title), stringResource(guide.hint)
                     ) { onGuide(guide) }
                 }
-                Text(stringResource(R.string.real_pending), color = MaterialTheme.colorScheme.secondary)
+                if (last != null) Text("上次使用 " + if (last == Backend.PtpIp) "Wi-Fi" else "USB")
             }
         }
-    }
-}
-
-@Composable
-fun GuideScreen(guide: Guide, onBack: () -> Unit) {
-    PageScaffold("C02", stringResource(guide.title)) {
-        Text(stringResource(guide.steps))
-        Text(stringResource(R.string.real_pending), color = MaterialTheme.colorScheme.secondary)
-        PrimaryAction(stringResource(R.string.back), "C02.back", onBack)
     }
 }

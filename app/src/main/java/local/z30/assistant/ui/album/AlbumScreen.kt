@@ -8,14 +8,14 @@ import local.z30.assistant.R
 import local.z30.assistant.ui.components.*
 
 @Composable
-fun AlbumScreen(onContinue: () -> Unit) {
+fun AlbumScreen(connected: Boolean = false, onContinue: () -> Unit) {
     PageScaffold("A01", stringResource(R.string.album)) {
         StatePanel(
             ImageVector.vectorResource(R.drawable.ic_album),
-            stringResource(R.string.album_title),
-            stringResource(R.string.album_hint)
+            if (connected) "相机已连接" else stringResource(R.string.album_title),
+            if (connected) "相册浏览尚未接入。" else stringResource(R.string.album_hint)
         ) {
-            PrimaryAction(stringResource(R.string.go_camera), "A01.continue", onContinue)
+            if (!connected) PrimaryAction(stringResource(R.string.go_camera), "A01.continue", onContinue)
         }
     }
 }

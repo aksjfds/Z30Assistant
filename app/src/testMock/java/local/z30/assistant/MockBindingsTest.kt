@@ -1,26 +1,26 @@
 package local.z30.assistant
 
 import java.util.UUID
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import local.z30.assistant.app.PlatformBindings
-import local.z30.assistant.camera.CameraFactory
+import local.z30.assistant.camera.*
 import local.z30.assistant.camera.model.*
-import org.junit.Assert.assertEquals
+import local.z30.assistant.camera.model.Target
+import org.junit.Assert.*
 import org.junit.Test
 
 class MockBindingsTest {
-    @Test fun factoryRejectsOtherBackendAndReportsUnavailableFeatures() = runTest {
-        val port = CameraFactory.createPort()
-        assertEquals(true, port.simulated)
+    @Test fun simulatedOnlyWithKnownCatalogCounts() = runTest {
+        val port = CameraFactory.createPort { byteArrayOf(it.toByte()) }
+        assertTrue(port.simulated)
         val wrong = runCatching { port.open(Target.UsbRead(1), UUID.randomUUID()) }
         assertEquals(CameraError.WrongTarget, (wrong.exceptionOrNull() as CameraException).error)
-
-        val pending = listOf(
-            runCatching { port.open(Target.Simulated, UUID.randomUUID()) }.exceptionOrNull(),
-            runCatching { PlatformBindings.audio().frames().first() }.exceptionOrNull(),
-            runCatching { PlatformBindings.transfers().start(UUID.randomUUID()) }.exceptionOrNull()
-        )
-        pending.forEach { assertEquals(CameraError.Unsupported, (it as CameraException).error) }
+        val caps = port.open(Target.Simulated, UUID.randomUUID())
+        val store = port.stores().single()
+        val files = port.handles(store, HandleScope.All).map { port.info(ObjectRef(caps.epoch, store.id, it)) }
+        assertEquals(2000, files.size)
+        assertEquals(1400, files.map { it.groupKey }.distinct().size)
+        assertEquals(mapOf("JPG" to 1200, "NEF" to 700, "MOV" to 100),
+            files.groupingBy { it.name.substringAfterLast('.') }.eachCount())
+        assertEquals(CameraError.Unsupported, (runCatching { port.autofocus() }.exceptionOrNull() as CameraException).error)
     }
 }

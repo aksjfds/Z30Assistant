@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import local.z30.assistant.camera.model.*
+import local.z30.assistant.camera.model.Target
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -56,7 +57,7 @@ class CameraSessionTest {
         val manager = CameraSessionManager(port)
         val error = runCatching { manager.open(Target.Simulated) }.exceptionOrNull()
         assertEquals(CameraError.StaleEpoch, (error as CameraException).error)
-        assertEquals(SessionState.Unavailable(CameraError.StaleEpoch), manager.state.value)
+        assertEquals(CameraError.StaleEpoch, (manager.state.value as SessionState.Unavailable).error)
     }
 
     @Test fun overlappingConnectionIntentCannotReplaceReadySession() = runTest {

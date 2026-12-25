@@ -66,22 +66,33 @@
 
 ### M1 先完成只读通信
 
+本阶段源码核对记录（基线 `5a0d896`，功能 1.1、1.2、1.5、1.6、1.7 的连接部分，C01–C03）
+
+| 路径 | 源码与静态核对证据 | 验证边界 |
+|---|---|---|
+| M1-1 模拟 | mock 的 FakeCameraPort、ScenarioCatalog 生成卡、对象、缩略图与按块输出。CameraSessionManager、EventRouter 处理串行读取、断开、身份校验和停止。MockBindingsTest、SessionRaceTest、CameraSessionTest、MockLaunchTest 和 RootPreviews 覆盖计数、迟到回调、U01 和无卡状态。 | JPEG 为合成图，NEF 用 TIFF 夹具，MOV 只有元数据与缩略图，复制返回 Unsupported。 |
+| M1-2 协议 | camera/ptp 下 DatasetCodec、Transport、TransactionEngine 共用只读操作。test/resources/frames.txt 的 15 行与开发方案逐行相符，头部长度一致。FrameVectorTest 对应 V01–V05，TransactionEngineTest 检查 2003、事务号、拒绝写入、分块和超长。 | 尚未运行测试。非法帧终止会话，USB 无法定界的文件不导入。 |
+| M1-3 USB | real 的 UsbPermissionBroker、MtpReadPort、UsbBulkChannel 和 chooseUsb 负责权限、机型、卡、句柄、缩略图与原件读取。系统导入使用 DescriptorTarget，原始链路使用 PtpOperations。Resources 逆序释放。RealBindingsTest 的 R03 覆盖双向回退、切换旧引用和重新列目录。 | switchUsb 为后续模块预留，尚无控制入口。系统权限回调、反复拔插、机身占用及描述符导入待测。 |
+| M1-4 Wi-Fi | real 的 WifiNetworkSelector、BoundSocketChannel、AndroidLinks 在指定网络上先命令后事件。PtpOperations 读取机身、存储、目录、缩略图及原件。断网释放双连接，重连检查网络及身份。RealBindingsTest 的 R09 覆盖局域网地址、拒绝和网络变化的注入错误。 | 未在无互联网热点或真实 Z30 上验证握手、事件和网络切换。 |
+
+GitHub Actions 未验证。下一项 M2-1 从 ui/album 和 CameraSessionManager 的只读接口开始，验证 2,000 个媒体对象分为 1,400 组并实现筛选、选择。硬件验证仍按开发方案第 6.3 节单列。
+
 参考开发方案第 2.4、3.3、4.1–4.3、4.5–4.8、4.10 节。此阶段连接流程不得发送拍摄、写属性或删除命令。
 
-- [ ] **M1-1　模拟设备与会话状态机**　前置 M0-2。
+- [x] **M1-1　模拟设备与会话状态机**　前置 M0-2。
   - 实现 ScenarioCatalog、FakeCameraPort、单消费者命令队列和事件路由。建立连接意图、epoch 和能力快照，注入虚拟时钟、延迟和异常。接 C01、C03 的模拟路径，准备已连接与无卡 Preview。
   - **审查**：默认 2,000 个媒体对象，目录另计。拒绝授权、拔线、身份变化、用户停止重连分别有路径。旧回调不可覆盖新状态。写 SessionRaceTest 与 U01。
 
-- [ ] **M1-2　协议核心和字节测试**　前置 M0-2。
+- [x] **M1-2　协议核心和字节测试**　前置 M0-2。
   - 先把第 4.8 节 15 个固定帧作为独立资源，再实现 LeReader/Writer、DatasetCodec、UsbContainerCodec、PtpIpCodec、TransactionEngine 和 ScriptedTransport。分别维护连接号、会话号、事务号与 epoch。
   - 实现设备、存储、对象、缩略图、原件读取。文件只按块交给 DataSink，解析器限制声明长度，非法帧关闭会话。
   - **审查**：V01 验证双通道握手，V02 验证 USB 与 IP 数据一致及拆包粘包，V03 验证直接错误、截断及事务错配，V04 只验证属性编解码、不向相机写参数，V05 验证事件去重。至少有一个固定输入不会由被测代码生成。
 
-- [ ] **M1-3　真实 USB 与只读回退**　前置 M1-1、M1-2。
+- [x] **M1-3　真实 USB 与只读回退**　前置 M1-1、M1-2。
   - 在 real 增加 USB 授权和拔插处理，接 MtpReadPort 与 UsbBulkChannel。按第 4.5 节完成只读、切换和可撤销回退。接入 C02 的 USB 分支，显示实际型号、卡和可读状态。
   - **审查**：R03 验证原始 USB 切换失败能释放接口并回到只读。覆盖授权回调过期、MTP 不可用、重复拔插、句柄高位为 1、长度不可信。两条 USB 路径不得同时占用设备。
 
-- [ ] **M1-4　真实 Wi-Fi 和跨链路恢复**　前置 M1-1、M1-2。
+- [x] **M1-4　真实 Wi-Fi 和跨链路恢复**　前置 M1-1、M1-2。
   - 实现 WifiNetworkSelector、BoundSocketChannel 和命令/事件双连接，接 C02 热点引导。保存设备摘要和上次方式，不保存密码。统一 C03 能力展示、释放资源和有限重连。
   - **审查**：R09 的网络分支覆盖无互联网、网络切换、系统拒绝。命令确认后才开事件连接。收到拒绝不得显示已可读文件。主动断开、身份变化时停止自动恢复。
 

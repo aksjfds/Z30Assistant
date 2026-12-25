@@ -42,9 +42,12 @@ fun Z30Navigation(container: AppContainer) {
     val entry by nav.currentBackStackEntryAsState()
     val current = Tab.entries.find { it.route == entry?.destination?.route }
     val mock = container.sessions.simulated
+    val vm: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = CameraViewModel.factory(container.sessions)
+    )
     val session by container.sessions.state.collectAsStateWithLifecycle()
     val status = when (session) {
-        is SessionState.Opening -> R.string.connecting
+        is SessionState.Opening, is SessionState.Retrying -> R.string.connecting
         is SessionState.Ready -> R.string.connected
         else -> R.string.not_connected
     }
@@ -59,7 +62,9 @@ fun Z30Navigation(container: AppContainer) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(stringResource(R.string.device_label), color = MaterialTheme.colorScheme.primary)
-                Text(stringResource(status), color = MaterialTheme.colorScheme.secondary)
+                val retry = session as? SessionState.Retrying
+                if (retry == null) Text(stringResource(status), color = MaterialTheme.colorScheme.secondary)
+                else TextButton(onClick = vm::disconnect) { Text("正在重连 ${retry.attempt}/3 · 停止") }
             }
         },
         bottomBar = {
@@ -90,34 +95,22 @@ fun Z30Navigation(container: AppContainer) {
             modifier = Modifier.padding(padding).consumeWindowInsets(padding)
         ) {
             composable(Tab.Camera.route) {
-                val vm: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
-                    factory = CameraViewModel.factory(container.sessions)
-                )
-                val notice by vm.notice.collectAsStateWithLifecycle()
                 CameraScreen(
-                    mock = mock,
+                    mock = mock, session = session, last = container.sessions.lastMethod,
                     onGuide = { nav.navigate("camera/connect/" + it.name) { launchSingleTop = true } },
-                    onConnect = vm::connectSample
+                    onConnect = vm::connectSample, onDisconnect = vm::disconnect
                 )
-                notice?.let { message ->
-                    AlertDialog(
-                        onDismissRequest = vm::dismiss,
-                        title = { Text(stringResource(R.string.not_connected)) },
-                        text = { Text(stringResource(message)) },
-                        confirmButton = { TextButton(onClick = vm::dismiss) { Text(stringResource(R.string.close)) } }
-                    )
-                }
             }
             composable("camera/connect/{method}") { page ->
                 val method = page.arguments?.getString("method")
                 val guide = Guide.entries.firstOrNull { it.name == method }
                 if (guide != null && !mock) {
-                    GuideScreen(guide) { nav.popBackStack() }
+                    GuideScreen(guide, session, vm) { nav.popBackStack() }
                 } else {
                     LaunchedEffect(page) { nav.popBackStack() }
                 }
             }
-            composable(Tab.Album.route) { AlbumScreen { nav.select(Tab.Camera) } }
+            composable(Tab.Album.route) { AlbumScreen(session is SessionState.Ready) { nav.select(Tab.Camera) } }
             composable(Tab.Transfer.route) { TransferScreen { nav.select(Tab.Album) } }
             composable(Tab.Edit.route) { EditScreen() }
         }

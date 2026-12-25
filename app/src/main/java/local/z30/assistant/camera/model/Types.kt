@@ -3,9 +3,9 @@ package local.z30.assistant.camera.model
 import java.util.UUID
 
 sealed interface Target {
-    data class UsbRead(val deviceId: Int) : Target
+    data class UsbRead(val deviceId: Int, val reconnect: Boolean = false) : Target
     data class UsbControl(val deviceId: Int) : Target
-    data class WifiEndpoint(val address: String, val port: Int = 15740) : Target
+    data class WifiEndpoint(val address: String, val port: Int = 15740, val networkHandle: Long? = null) : Target
     data object Simulated : Target
 }
 
@@ -21,7 +21,12 @@ data class DeviceCaps(
     val firmware: String?,
     val identityDigest: String?,
     val capabilities: Map<Capability, Availability>,
-    val properties: Map<PropertyId, Availability> = emptyMap()
+    val properties: Map<PropertyId, Availability> = emptyMap(),
+    val storage: List<Store> = emptyList(),
+    val batteryPercent: Int? = null,
+    val networkHandle: Long? = null,
+    val fallbackReason: String? = null,
+    val recognized: Boolean = false
 ) {
     fun availability(feature: Capability) = capabilities[feature] ?: Availability(Support.Unknown)
 }
@@ -48,7 +53,8 @@ data class RemoteFile(
     val height: Int?,
     val captureTimeRaw: String?,
     val fingerprint: String?,
-    val groupKey: String?
+    val groupKey: String?,
+    val parent: UInt = 0u
 ) {
     init { require(size == null || size >= 0) }
 }
@@ -65,7 +71,8 @@ data class CopyResult(
 data class CameraValue(val dataType: UShort, val raw: Long)
 data class PropertyDescriptor(
     val id: PropertyId, val current: CameraValue, val writable: Boolean,
-    val allowed: List<CameraValue> = emptyList(), val range: ValueRange? = null
+    val allowed: List<CameraValue> = emptyList(), val range: ValueRange? = null,
+    val defaultValue: CameraValue? = null
 )
 data class ValueRange(val min: CameraValue, val max: CameraValue, val step: CameraValue)
 
@@ -99,7 +106,7 @@ data class CameraEvent(val epoch: UUID, val code: UShort, val tid: UInt?, val pa
 
 enum class CameraError {
     PermissionDenied, NoDevice, Unsupported, NoCard, Busy, AccessDenied,
-    Disconnected, Timeout, NoSpace, IntegrityFailed, UnknownOutcome, StaleEpoch, WrongTarget
+    Disconnected, Timeout, NoSpace, IntegrityFailed, UnknownOutcome, StaleEpoch, WrongTarget, InvalidFrame, IdentityChanged, NoNetwork, NeedsGateway, InvalidAddress
 }
 
 class CameraException(

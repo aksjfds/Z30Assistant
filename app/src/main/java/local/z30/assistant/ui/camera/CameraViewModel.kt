@@ -4,36 +4,41 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import local.z30.assistant.R
 import local.z30.assistant.camera.CameraSessionManager
-import local.z30.assistant.camera.model.*
+import local.z30.assistant.camera.UsbCandidate
+import local.z30.assistant.camera.model.CameraException
+import local.z30.assistant.camera.model.Target
 
 class CameraViewModel(private val sessions: CameraSessionManager) : ViewModel() {
-    private val message = MutableStateFlow<Int?>(null)
-    val notice = message.asStateFlow()
-    private var opening = false
+    private val candidates = MutableStateFlow<List<UsbCandidate>>(emptyList())
+    val steps = sessions.steps
+    val devices = candidates.asStateFlow()
+    private var opening: Job? = null
 
-    fun dismiss() { message.value = null }
+    fun refreshUsb() {
+        viewModelScope.launch { candidates.value = sessions.usbDevices() }
+    }
 
-    fun connectSample() {
-        if (!sessions.simulated || opening || message.value != null) return
-        opening = true
-        viewModelScope.launch {
+    fun connectSample() = connect(Target.Simulated)
+
+    fun connect(target: Target) {
+        if (opening?.isActive == true) return
+        opening = viewModelScope.launch {
             try {
-                sessions.open(Target.Simulated)
-            } catch (e: CameraException) {
-                message.value = when (e.error) {
-                    CameraError.Unsupported -> R.string.mock_pending
-                    CameraError.WrongTarget -> R.string.wrong_target
-                    else -> R.string.connection_failed
-                }
-            } finally {
-                opening = false
+                sessions.open(target)
+            } catch (_: CameraException) {
+                // The manager publishes the typed failure with its connection stage.
             }
         }
+    }
+
+    fun disconnect() {
+        opening?.cancel()
+        viewModelScope.launch { sessions.close() }
     }
 
     companion object {

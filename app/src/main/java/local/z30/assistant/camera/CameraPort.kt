@@ -4,11 +4,16 @@ import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import local.z30.assistant.camera.model.*
+import local.z30.assistant.camera.model.Target
 import local.z30.assistant.transfer.OutputTarget
 
+enum class ConnectStep { UsbPermission, Mtp, UsbPtp, WifiNetwork, Command, Events, Session, Storage }
+
 interface CameraPort {
+    val steps: Flow<ConnectStep> get() = emptyFlow()
     val simulated: Boolean
     val events: Flow<CameraEvent>
+    fun usbDevices(): List<UsbCandidate> = emptyList()
     suspend fun open(target: Target, epoch: UUID): DeviceCaps
     suspend fun stores(): List<Store>
     suspend fun handles(store: Store, scope: HandleScope): List<UInt>
@@ -24,8 +29,8 @@ interface CameraPort {
     suspend fun close()
 }
 
-// M0 has no transport. Fail explicitly before allocating or dispatching any device I/O.
-internal class UnavailableCameraPort(override val simulated: Boolean) : CameraPort {
+// Closed by default: a backend must explicitly opt in to each supported operation.
+internal open class UnavailableCameraPort(override val simulated: Boolean) : CameraPort {
     override val events = emptyFlow<CameraEvent>()
     private fun unsupported(step: String): Nothing = throw CameraException(CameraError.Unsupported, step)
 

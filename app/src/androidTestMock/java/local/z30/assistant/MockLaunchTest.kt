@@ -4,6 +4,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import local.z30.assistant.app.MainActivity
 import local.z30.assistant.app.Z30Application
+import local.z30.assistant.camera.SessionState
+import local.z30.assistant.ui.camera.CameraScreen
+import local.z30.assistant.ui.theme.CameraTheme
+import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -32,12 +36,13 @@ class MockLaunchTest {
         assertEquals(initial, manager.state.value)
     }
 
-    @Test fun unavailableConnectionNoticeDismissesWithoutNavigation() {
+    @Test fun u01ConnectAndDisconnect() {
         rule.onNodeWithTag("C01.mock").performScrollTo().performClick()
-        rule.onNodeWithText(rule.activity.getString(R.string.mock_pending)).assertIsDisplayed()
-        rule.onNodeWithText("知道了").performClick()
-        rule.onNodeWithTag("C01").assertIsDisplayed()
-        rule.onNodeWithText(rule.activity.getString(R.string.mock_pending)).assertDoesNotExist()
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("C03").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("模拟相机").assertIsDisplayed()
+        rule.onNodeWithTag("C03.disconnect").performScrollTo().performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithTag("C01").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("C01.mock").assertExists()
     }
 
     @Test fun emptyStatesReturnToCamera() {
@@ -45,5 +50,20 @@ class MockLaunchTest {
         rule.onNodeWithTag("T01.continue").performScrollTo().performClick()
         rule.onNodeWithTag("A01.continue").performScrollTo().performClick()
         rule.onNodeWithTag("C01").assertIsDisplayed()
+    }
+}
+
+class ConnectionStopTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun u01StopDuringRetry() {
+        var stops = 0
+        rule.setContent {
+            CameraTheme {
+                CameraScreen(true, {}, {}, SessionState.Retrying(2), onDisconnect = { stops++ })
+            }
+        }
+        rule.onNodeWithTag("connection.stop").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(1, stops) }
     }
 }
