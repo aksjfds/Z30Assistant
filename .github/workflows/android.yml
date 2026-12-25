@@ -72,3 +72,31 @@ jobs:
             app/build/outputs/apk/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    needs: android
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: z30-debug
+          path: apk
+      - name: Verify and publish APKs to GitHub Releases
+        working-directory: apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          cp mock/debug/app-mock-debug.apk Z30Assistant-mock-debug.apk
+          cp real/debug/app-real-debug.apk Z30Assistant-real-debug.apk
+          sha256sum Z30Assistant-*.apk > SHA256SUMS
+          tag="debug-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" Z30Assistant-*.apk SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Z30Assistant · $tag" \
+            --notes '连接尼康 Z30 请下载 real-debug.apk。无需相机体验模拟功能请下载 mock-debug.apk。两个安装包均为调试版，尚未经过真机验证。'
