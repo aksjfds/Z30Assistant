@@ -159,14 +159,12 @@ M3 已提交（`ae276e8`，基线 `cb134e2`）。下列勾选仅表示源码接�
 
 ### M4 高级拍摄与本地合成
 
-M4 工作树记录（基线 `ae276e8`）。勾选表示已实现源码、补充测试源码并进行静态审查。尚未在 GitHub Actions 构建或运行测试。
+M4 已提交（`e7041a8`，基线 `ae276e8`）。勾选表示已实现源码、补充测试源码并进行静态审查。尚未在 GitHub Actions 构建或运行测试。
 
 | 任务 | 实现和审查入口 | 待验证项 |
 |---|---|---|
 | M4-1 | AdvancedScreen、ShootModel、Program 和 ShotCoordinator 处理 S01–S03。Microphone 仅用于 real，FakeAudio 仅用于 mock。ProgramTest、FakeAudioTest、AdvancedFlowTest 覆盖调度、权限中断、声音门限、旋转与离线入口。 | U03、R09 真实权限与失焦行为、Z30 曝光时长及断连后的机身状态待测。 |
 | M4-2 | LocalScreen、LocalModel、ComposeMedia、Frames、Avc 实现 S04。QueueRunner.publishLocal 复用 Publication，编码失败不创建公共副本。FramesTest 检查时间轴、亮点、排序、内存和失败分支。VideoTimelineTest 在支持的设备上编码 30 帧并读取封装结果。 | CI 默认仅编译仪器测试。仍需验证 AVC 兼容性、播放、峰值内存、实际 JPEG 方向及 SAF 授权。 |
-
-下一项 M5-1。沿用既有 JPEG 方向处理和发布日志，保留 M4 的离线入口。
 
 参考开发方案第 2.5、4.10 节。两个工作项分别依赖硬件控制接口和本地文件接口。
 
@@ -182,17 +180,27 @@ M4 工作树记录（基线 `ae276e8`）。勾选表示已实现源码、补充�
 
 ### M5 调色与导出
 
+M5 工作树记录（基线 `e7041a8`）。勾选表示源码和测试用例已接入并完成静态核对。GitHub Actions 未验证，尚未在设备上执行或检查布局。
+
+| 任务 | 实现与测试入口 | 验证边界 |
+|---|---|---|
+| M5-1 | EditScreen、Editor、Controls 和 CropPanel 对应 E01–E04。EditRecipe、CpuPipeline、Media、NefPreviewReader 实现几何、影调和内嵌 JPEG 读取。ColorMathTest、NefBoundsTest、EditFlowTest 检查方向、单位配方、色相边界、裁剪取消、按住对比和撤销。 | 仅处理可读取的内嵌图。Z30 实拍 NEF、裁剪触控精度与真实色彩待测。 |
+| M5-2 | StylesPanel、Styles、CubeReader 和 GpuPass 对应 E05。CubeReaderTest 覆盖强度、非法域及上限。ColorMathTest 检查 GPU 失败退路，EditFlowTest 检查 LUT 私有副本和缺失资源。许可文件位于 main/assets/licenses。 | 仍需验证驱动兼容性和逐通道误差。导出使用 CPU。 |
+| M5-3 | ExportScreen、EditModel、ExportQueue 和 QueueRunner 贯通 T03、E02 和 E06。ExportQueueTest 检查 20 张取消恢复与仅重试失败项。QueueRunnerTest 断言原件 URI 零写入。MockTransferTest 延伸至 R08，EditFlowTest 覆盖 U07、U08 及方向导出。EditPreviews 包含编辑器和部分失败场景。 | 批次保存输入摘要、JSON 配方、逐项状态和发布编号。临时授权失效须核对原件。SAF、低内存、旋转和进程恢复待验证。 |
+
+下一项 M6-1。按第 4 节检查跨阶段入口、异常分支和测试覆盖。
+
 参考开发方案第 2.8、4.9、4.11 节。先以 CPU 结果为基准，再接入 GPU 预览优化。
 
-- [ ] **M5-1　素材、几何和基础处理**　前置 M2-2、M2-4。
+- [x] **M5-1　素材、几何和基础处理**　前置 M2-2、M2-4。
   - 接 E01–E04。复用 JPEG、NEF 输入和方向逻辑。实现 EditRecipe、CpuPipeline、基础调色、HSL、曲线、裁剪、旋转和原图对比。支持直接另存提取出的 JPEG。提供编辑器 Preview。
   - **审查**：R10 纯计算部分，覆盖 8 种 EXIF 方向、单位配方、色相环边界、非法 TIFF 偏移、低分辨率提示、拖动一次只撤销一次、裁剪取消零副作用。编码前中性误差每通道不超过 1/255。
 
-- [ ] **M5-2　风格、预设和 GPU 退路**　前置 M5-1。
+- [x] **M5-2　风格、预设和 GPU 退路**　前置 M5-1。
   - 接 E05，解析三维 LUT、强度、具名预设和内容摘要。只引入已选定的 GPUImage 字段，保留旧 JNI 排除检查。GL 不可用、尺寸超限或自检失败走 CPU。
   - **审查**：U07、R09 的 GPU 分支和 R10 的 LUT 部分。恒等、通道交换、损坏、过大 LUT，强度 0/50/100%，原 LUT 文件移除与资源缺失均有测试。故障不破坏旧配方。
 
-- [ ] **M5-3　单张、批量导出与跨页闭环**　前置 M5-2、M2-3。
+- [x] **M5-3　单张、批量导出与跨页闭环**　前置 M5-2、M2-3。
   - 接 E06 和 T03 到 E02。冻结批次配方，逐张校验和发布，保留失败明细及用户主动恢复入口。源文件从不以写模式打开。提供批量部分失败 Preview。
   - **审查**：R08、R10、U08。三张中一张失败后只重试失败项，再覆盖 20 张混合方向、取消、低内存和转屏。核对输入摘要不变、目标 URI 不同、重试不生成成功项副本。
 

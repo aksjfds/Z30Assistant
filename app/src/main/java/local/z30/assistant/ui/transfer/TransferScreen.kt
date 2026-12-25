@@ -124,7 +124,7 @@ fun DownloadSheet(app: AppContainer, groups: List<Group>, cancel: () -> Unit, ac
 }
 
 @Composable
-fun TransferScreen(app: AppContainer, onContinue: () -> Unit) {
+fun TransferScreen(app: AppContainer, edit: (TransferTask) -> Unit, onContinue: () -> Unit) {
     val jobs = app.transfers
     val rows by jobs.tasks.collectAsStateWithLifecycle()
     val rate by jobs.rate.collectAsStateWithLifecycle()
@@ -168,7 +168,7 @@ fun TransferScreen(app: AppContainer, onContinue: () -> Unit) {
     val task = rows.find { it.taskId == id }
     if (task != null) {
         BackHandler { id = null }
-        TaskDetail(app, task, progress?.takeIf { it.first == id }?.second ?: task.bytes) { id = null }
+        TaskDetail(app, task, edit, progress?.takeIf { it.first == id }?.second ?: task.bytes) { id = null }
         return
     }
     val batch = cancelBatch
@@ -246,7 +246,7 @@ fun TransferScreen(app: AppContainer, onContinue: () -> Unit) {
     HorizontalDivider()
 }
 
-@Composable private fun TaskDetail(app: AppContainer, t: TransferTask, count: Long, close: () -> Unit) {
+@Composable private fun TaskDetail(app: AppContainer, t: TransferTask, edit: (TransferTask) -> Unit, count: Long, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val jobs = app.transfers
@@ -290,7 +290,7 @@ fun TransferScreen(app: AppContainer, onContinue: () -> Unit) {
     PageScaffold("T03", "任务详情") {
         TextButton(close) { Text("返回") }
         val thumbnail by produceState<android.graphics.Bitmap?>(null, t.source.key) {
-            value = app.thumbs.load(t.source, false)
+            if (!t.source.key.startsWith("local:")) value = app.thumbs.load(t.source, false)
         }
         thumbnail?.let { androidx.compose.foundation.Image(it.asImageBitmap(), t.source.name, Modifier.height(92.dp)) }
         TaskRow(t, count) {}
@@ -300,6 +300,8 @@ fun TransferScreen(app: AppContainer, onContinue: () -> Unit) {
         Text(t.uri ?: t.destination)
         if (t.verification.isNotEmpty()) Text(t.verification)
         t.outputHash?.let { Text("SHA-256  $it") }
+        if (!missing && t.uri != null && t.outputHash != null && t.phase in setOf(Phase.Done,Phase.Skipped) &&
+            t.source.kind != Kind.VIDEO) TextButton({ edit(t) },Modifier.testTag("T03.edit")) { Text("调色") }
         when (t.phase) {
             Phase.Done, Phase.Skipped -> TextButton({
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(checkNotNull(t.uri)))

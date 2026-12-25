@@ -46,5 +46,25 @@ class MockTransferTest {
         rule.onAllNodesWithText(task.filename()).onFirst().performClick()
         waitFor("T03")
         rule.onNodeWithText(uri.toString()).assertExists()
+        waitFor("T03.edit")
+        rule.onNodeWithTag("T03.edit").performScrollTo().performClick()
+        waitFor("E02")
+        rule.onNodeWithText("亮度").performClick()
+        rule.onNodeWithTag("E03.slider").performTouchInput { swipeRight() }
+        rule.onNodeWithText("导出").performClick()
+        waitFor("E06.export")
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("E06.export") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("E06.export").performClick()
+        rule.activityRule.scenario.recreate()
+        rule.waitUntil(30000) { rule.onAllNodesWithText("全部导出完成").fetchSemanticsNodes().isNotEmpty() }
+        val edited = runBlocking { app.database.tasks().all() }.single { it.taskId !in before && it.taskId != task.taskId }
+        assertEquals(Phase.Done,edited.phase)
+        assertNotEquals(task.uri,edited.uri)
+        assertEquals(task.outputHash,checkNotNull(resolver.openInputStream(uri)).sha())
+        val output = Uri.parse(checkNotNull(edited.uri))
+        assertEquals(edited.outputHash,checkNotNull(resolver.openInputStream(output)).sha())
+        rule.onNodeWithText("完成").performClick()
+        waitFor("T03")
+        rule.onNodeWithText(uri.toString()).assertExists()
     }
 }

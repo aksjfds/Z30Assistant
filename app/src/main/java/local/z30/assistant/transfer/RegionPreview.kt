@@ -11,7 +11,7 @@ data class Region(val bitmap: Bitmap, val left: Float, val top: Float, val right
 @Suppress("DEPRECATION")
 class RegionPreview(file: File, fallback: Int) : Closeable {
     private val direction = runCatching {
-        ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, fallback)
+        ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, fallback).takeIf { it in 1..8 } ?: fallback
     }.getOrDefault(fallback)
     private val decoder = checkNotNull(BitmapRegionDecoder.newInstance(file.path, false))
     private val transform = Images.matrix(direction)
@@ -51,8 +51,7 @@ class PreviewFiles(private val dir: File) : Closeable {
         val fallback = runCatching { ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }
             .getOrDefault(1)
         val source = if (nef) {
-            val best = JpegRanges.largest(input, active) ?: return null
-            newFile().also { best.copy(input, it, active) }
+            newFile().also { local.z30.assistant.edit.extractNef(input,it,active) }
         } else input
         active()
         return RegionPreview(source, fallback).also { decoder = it }

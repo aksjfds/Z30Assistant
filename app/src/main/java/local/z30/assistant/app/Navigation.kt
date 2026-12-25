@@ -16,7 +16,9 @@ import local.z30.assistant.R
 import local.z30.assistant.camera.SessionState
 import local.z30.assistant.ui.album.AlbumScreen
 import local.z30.assistant.ui.camera.*
-import local.z30.assistant.ui.edit.EditScreen
+import local.z30.assistant.ui.edit.*
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import local.z30.assistant.ui.theme.Dimensions
 import local.z30.assistant.ui.transfer.TransferScreen
 
@@ -41,6 +43,13 @@ fun Z30Navigation(container: AppContainer) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val current = Tab.entries.find { it.route == entry?.destination?.route }
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val editor: EditModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = viewModelFactory {
+        initializer { EditModel(container,context) }
+    })
+    val fullEdit = entry?.destination?.route?.startsWith("edit/") == true
+    fun openEditor() = nav.navigate("edit/session/current") { launchSingleTop = true }
+    fun export() = nav.navigate("edit/export/current") { launchSingleTop = true }
     val requested by container.openTransfer.collectAsStateWithLifecycle()
     LaunchedEffect(requested) {
         if (requested) {
@@ -61,7 +70,10 @@ fun Z30Navigation(container: AppContainer) {
 
     Scaffold(
         topBar = {
-            Row(
+            if (fullEdit && mock) Text(stringResource(R.string.device_label),
+                Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = Dimensions.edge),color = MaterialTheme.colorScheme.primary)
+            if (!fullEdit) Row(
                 Modifier.fillMaxWidth().windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 ).heightIn(min = Dimensions.toolbar).padding(horizontal = Dimensions.edge),
@@ -139,8 +151,27 @@ fun Z30Navigation(container: AppContainer) {
                 }
             }
             composable(Tab.Album.route) { AlbumScreen(container, { nav.select(Tab.Transfer) }) { nav.select(Tab.Camera) } }
-            composable(Tab.Transfer.route) { TransferScreen(container) { nav.select(Tab.Album) } }
-            composable(Tab.Edit.route) { EditScreen() }
+            composable(Tab.Transfer.route) {
+                TransferScreen(container, { task ->
+                    if (!editor.busy && !editor.running) {
+                        editor.clear()
+                        openEditor()
+                        editor.select(listOf(task.pick()),auto = {})
+                    }
+                }) { nav.select(Tab.Album) }
+            }
+            composable(Tab.Edit.route) { EditScreen(editor,{ if (nav.currentDestination?.route == Tab.Edit.route) openEditor() },::export) }
+            composable("edit/session/{draftId}") {
+                if (editor.base == null) EditScreen(editor,{},::export) { nav.popBackStack() }
+                else Editor(editor,::export) { nav.popBackStack() }
+            }
+            composable("edit/export/{batchId}") {
+                ExportScreen(editor,{ nav.popBackStack() }) {
+                    val session = nav.previousBackStackEntry?.destination?.route == "edit/session/{draftId}"
+                    nav.popBackStack()
+                    if (session) nav.popBackStack()
+                }
+            }
         }
     }
 }

@@ -1,0 +1,4 @@
+Android GPUImage 2.1.0 (brightness, contrast, saturation fragment shaders)
+Copyright (C) 2018 CyberAgent, Inc.
+https://github.com/cats-oss/android-gpuimage
+Licensed under Apache-2.0. See Apache-2.0.txt.

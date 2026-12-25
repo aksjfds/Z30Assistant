@@ -145,12 +145,26 @@ class MediaStoreTarget(private val resolver: ContentResolver, private val task: 
             if (cursor.getInt(0) == 0) return
             check(cursor.getString(1).startsWith(task.tempName + "."))
         }
+        val chosen = if (task.source.key.startsWith("local:")) {
+            val video = task.source.kind == Kind.VIDEO
+            val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val existing = mutableSetOf<String>()
+            resolver.query(collection,arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                MediaStore.MediaColumns.RELATIVE_PATH+" = ?",arrayOf(if (video) "Movies/Z30/" else "Pictures/Z30/"),null)?.use {
+                while (it.moveToNext()) existing.add(it.getString(0))
+            }
+            separateName(name,existing)
+        } else name
         check(resolver.update(uri, ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, chosen)
             put(MediaStore.MediaColumns.IS_PENDING, 0)
         }, null, null) == 1)
     }
 }
+
+fun separateName(name: String,existing: Set<String>): String = generateSequence(1) { it+1 }.map { n ->
+    if (n == 1) name else name.substringBeforeLast('.') + "_$n." + name.substringAfterLast('.')
+}.first { it !in existing }
 
 class SafTarget(private val context: Context, private val tree: Uri,
                 private val name: String, private val mime: String) : PublicTarget {
@@ -159,9 +173,7 @@ class SafTarget(private val context: Context, private val tree: Uri,
         if (!folder.canRead() || !folder.canWrite()) throw SecurityException()
         val existing = folder.listFiles()
         val names = existing.mapNotNull { it.name }.toSet()
-        val chosen = generateSequence(1) { it + 1 }.map { n ->
-            if (n == 1) name else name.substringBeforeLast('.') + "_$n." + name.substringAfterLast('.')
-        }.first { it !in names }
+        val chosen = separateName(name,names)
         val created = checkNotNull(folder.createFile(mime, chosen))
         check(existing.none { it.uri == created.uri } && created.length() == 0L)
         return created.uri

@@ -68,6 +68,27 @@ class QueueRunnerTest {
     private lateinit var targets: LocalTargets
     private lateinit var queue: QueueRunner
 
+    @Test fun localPublicationRefusesSourceBeforeWriting() = runTest {
+        val original = temp.newFile("original.jpg").apply { writeText("original") }
+        val stage = temp.newFile("edit.jpg").apply { writeText("copy") }
+        var writes = 0
+        val actual = LocalTargets(temp.root)
+        val invalid = object : TransferStorage by actual {
+            override fun publication(t: TransferTask,file: File?) = object : PublicationTarget by actual.publication(t,file) {
+                override fun create() = original.absolutePath
+                override fun write(uri: String) { writes++ }
+            }
+        }
+        val manager = CameraSessionManager(camera,backgroundScope,StandardTestDispatcher(testScheduler))
+        val runner = QueueRunner(dao,manager,invalid,backgroundScope)
+        assertTrue(runCatching {
+            runner.publishLocal(stage,"output.jpg","local",1,1,sourceUris = setOf(original.absolutePath))
+        }.isFailure)
+        assertEquals(0,writes)
+        assertEquals("original",original.readText())
+        assertEquals(Phase.NeedsReview,dao.all().single().phase)
+    }
+
     private suspend fun TestScope.prepare(handles: List<Int>): List<MediaEntry> {
         sessions = CameraSessionManager(camera, backgroundScope, StandardTestDispatcher(testScheduler))
         val d = sessions.open(Target.Simulated)

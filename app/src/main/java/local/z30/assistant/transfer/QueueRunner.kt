@@ -246,8 +246,14 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         if (error == CameraError.NoSpace) dao.all().filterNot { it.phase.terminal() }.map { it.batchId }.distinct().forEach { pause(it, true) }
     }
 
+    suspend fun localRecord(id: String): TransferTask? {
+        recovery.await()
+        return dao.get(id)
+    }
+
     // Generated media bypasses the camera queue but shares its crash recovery journal.
-    suspend fun publishLocal(file: java.io.File, name: String, folder: String, width: Int, height: Int) {
+    suspend fun publishLocal(file: java.io.File, name: String, folder: String, width: Int, height: Int,
+                             id: String = UUID.randomUUID().toString(), note: String = "本地合成", sourceUris: Set<String> = emptySet()) {
         recovery.await()
         check(storage.writable(folder)) { "请重新授权保存目录" }
         val key = UUID.randomUUID().toString()
@@ -255,16 +261,22 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         val source = MediaEntry("local:$key",key,null,0,0,"",name,"",kind,file.length(),
             width,height,false,null,0)
         val hash = file.inputStream().sha()
-        val intent = TransferTask.create(key,0,source,folder,false).copy(phase = Phase.Publishing,
+        val intent = TransferTask.create(key,0,source,folder,false).copy(taskId = id, phase = Phase.Publishing,
             inputHash = hash, outputHash = hash, bytes = file.length(), outputSize = file.length(),
-            verification = "本地合成")
+            verification = note)
         val stage = storage.staging(intent)
         currentCoroutineContext().ensureActive()
         check(file.renameTo(stage)) { "无法暂存合成结果" }
         withContext(NonCancellable) {
             try {
                 check(dao.add(listOf(intent)).single() != -1L)
-                Publication.publish(intent,storage.publication(intent,stage),dao::update)
+                val target = storage.publication(intent,stage)
+                val protectedTarget = object : PublicationTarget by target {
+                    override fun create(): String = target.create().also {
+                        check(it !in sourceUris) { "提供方返回了原件 URI，已拒绝写入" }
+                    }
+                }
+                Publication.publish(intent,protectedTarget,dao::update)
                 stage.delete()
             } catch (failure: Exception) {
                 val old = dao.get(intent.taskId)
