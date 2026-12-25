@@ -1,4 +1,34 @@
 <resources>
     <string name="app_name">Z30 Assistant</string>
-    <string name="scaffold">工程初始化完成，功能尚未接入</string>
+    <string name="camera">相机</string>
+    <string name="album">相册</string>
+    <string name="transfer">传输</string>
+    <string name="edit">调色</string>
+    <string name="connecting">正在连接</string>
+    <string name="connected">已连接</string>
+    <string name="not_connected">未连接</string>
+    <string name="connect_title">连接 Nikon Z30</string>
+    <string name="choose_method">选择连接方式，查看准备步骤。</string>
+    <string name="usb">USB 数据线</string>
+    <string name="usb_hint">需要数据线和手机 OTG</string>
+    <string name="usb_steps">1. 用支持数据传输的 USB 线连接手机与 Z30。\n\n2. 打开相机，确认手机支持 OTG。\n\n3. 连接功能接入后，在手机上授予 USB 访问权限。</string>
+    <string name="wifi">相机 Wi-Fi 热点</string>
+    <string name="wifi_hint">先连接相机创建的热点</string>
+    <string name="wifi_steps">1. 在相机设置中选择“连接至智能设备”，再选择“Wi-Fi 连接”。\n\n2. 建立 Wi-Fi 连接，在手机系统设置中选择相机热点。\n\n3. 即使提示无互联网，也保持连接并返回应用。</string>
+    <string name="mock_info">模拟相机使用本地样本，不访问真实设备。</string>
+    <string name="mock_connect">连接模拟 Z30</string>
+    <string name="mock_pending">模拟设备尚未接入，当前无法加载样本。</string>
+    <string name="real_pending">当前版本仅提供连接指引，尚不能访问相机。</string>
+    <string name="wrong_target">该连接方式不适用于当前版本。</string>
+    <string name="connection_failed">未能连接相机，请检查设备后重试。</string>
+    <string name="back">返回</string>
+    <string name="close">知道了</string>
+    <string name="album_title">尚未连接相机</string>
+    <string name="album_hint">连接后可浏览存储卡中的照片和视频。</string>
+    <string name="go_camera">去连接</string>
+    <string name="transfer_title">还没有传输任务</string>
+    <string name="transfer_hint">从相册选择文件后，下载进度会显示在这里。</string>
+    <string name="go_album">去相册选片</string>
+    <string name="edit_title">选择照片开始调色</string>
+    <string name="edit_hint">本地照片导入与编辑工具尚未接入。</string>
 </resources>

@@ -1,0 +1,125 @@
+package local.z30.assistant.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.*
+import local.z30.assistant.R
+import local.z30.assistant.camera.SessionState
+import local.z30.assistant.ui.album.AlbumScreen
+import local.z30.assistant.ui.camera.*
+import local.z30.assistant.ui.edit.EditScreen
+import local.z30.assistant.ui.theme.Dimensions
+import local.z30.assistant.ui.transfer.TransferScreen
+
+private enum class Tab(val route: String, val label: Int, val icon: Int) {
+    Camera("camera", R.string.camera, R.drawable.ic_camera),
+    Album("album", R.string.album, R.drawable.ic_album),
+    Transfer("transfer", R.string.transfer, R.drawable.ic_transfer),
+    Edit("edit", R.string.edit, R.drawable.ic_edit)
+}
+
+private fun NavHostController.select(tab: Tab) {
+    if (currentDestination?.route == tab.route) return
+    navigate(tab.route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+@Composable
+fun Z30Navigation(container: AppContainer) {
+    val nav = rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val current = Tab.entries.find { it.route == entry?.destination?.route }
+    val mock = container.sessions.simulated
+    val session by container.sessions.state.collectAsStateWithLifecycle()
+    val status = when (session) {
+        is SessionState.Opening -> R.string.connecting
+        is SessionState.Ready -> R.string.connected
+        else -> R.string.not_connected
+    }
+
+    Scaffold(
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth().windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                ).heightIn(min = Dimensions.toolbar).padding(horizontal = Dimensions.edge),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.device_label), color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(status), color = MaterialTheme.colorScheme.secondary)
+            }
+        },
+        bottomBar = {
+            if (current != null) NavigationBar(
+                modifier = Modifier.heightIn(min = Dimensions.navigation),
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
+                Tab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = current == tab,
+                        onClick = { nav.select(tab) },
+                        icon = { Icon(painterResource(tab.icon), null) },
+                        label = { Text(stringResource(tab.label)) },
+                        modifier = Modifier.testTag("tab." + tab.route),
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        NavHost(
+            navController = nav,
+            startDestination = Tab.Camera.route,
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding)
+        ) {
+            composable(Tab.Camera.route) {
+                val vm: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                    factory = CameraViewModel.factory(container.sessions)
+                )
+                val notice by vm.notice.collectAsStateWithLifecycle()
+                CameraScreen(
+                    mock = mock,
+                    onGuide = { nav.navigate("camera/connect/" + it.name) { launchSingleTop = true } },
+                    onConnect = vm::connectSample
+                )
+                notice?.let { message ->
+                    AlertDialog(
+                        onDismissRequest = vm::dismiss,
+                        title = { Text(stringResource(R.string.not_connected)) },
+                        text = { Text(stringResource(message)) },
+                        confirmButton = { TextButton(onClick = vm::dismiss) { Text(stringResource(R.string.close)) } }
+                    )
+                }
+            }
+            composable("camera/connect/{method}") { page ->
+                val method = page.arguments?.getString("method")
+                val guide = Guide.entries.firstOrNull { it.name == method }
+                if (guide != null && !mock) {
+                    GuideScreen(guide) { nav.popBackStack() }
+                } else {
+                    LaunchedEffect(page) { nav.popBackStack() }
+                }
+            }
+            composable(Tab.Album.route) { AlbumScreen { nav.select(Tab.Camera) } }
+            composable(Tab.Transfer.route) { TransferScreen { nav.select(Tab.Album) } }
+            composable(Tab.Edit.route) { EditScreen() }
+        }
+    }
+}

@@ -44,14 +44,20 @@
 
 ### M0 工程装配
 
+本阶段源码核对记录（基线 `ee37e6c`）：
+
+- M0-1 对应 app/Navigation.kt、ui 下的页面与主题、src/debug 下的 RootPreviews.kt、MockLaunchTest 和 GuideNavigationTest。已静态核对四个根页、连接引导子页、受限提示弹层及资源引用。
+- M0-2 对应 AppContainer、CameraSessionManager、CameraPort、Types、输出和音频契约、两套工厂，以及 CameraSessionTest、OutputTargetTest、MockBindingsTest、RealBindingsTest。已核对工厂选择、单一数据库入口和过期会话保护分支。
+- GitHub Actions 未验证，设备待测。两个后端在 M0 均明确返回不可用。下一项 M1-1，以模拟设备替换 mock 相机受限实现，并同步把模拟版测试从“尚未接入”更新为模拟连接行为。
+
 参考开发方案第 2.2–2.3、3.1–3.6、4.1 节。
 
-- [ ] **M0-1　替换启动占位，搭好四个导航入口**　前置为当前工程骨架。
+- [x] **M0-1　替换启动占位，搭好四个导航入口**　前置为当前工程骨架。
   - 扩展 CameraTheme、Dimensions 和公共组件，在 MainActivity 挂载应用导航。C01、A01、T01、E01 共用四项底栏。二级页和弹层的返回规则先写成可测试的路由与状态转换。当前未开放功能显示原因。
   - 保留 mock 永久标记，真实版禁止引用模拟数据。准备断开和未连接空态 Preview。扩展 MockLaunchTest，覆盖四入口、重复切换和返回，不因重组触发连接。
   - **审查**：只保留一个 Launcher。底栏无重复路由，切换不重置已有栈，旋转不重放任一命令。
 
-- [ ] **M0-2　冻结跨模块契约，打通源集装配**　前置 M0-1。
+- [x] **M0-2　冻结跨模块契约，打通源集装配**　前置 M0-1。
   - 建立 CameraPort、ObjectRef、DeviceCaps、CameraError、OutputTarget、Clock、AudioInput、TransferExecutor。定义 AppContainer 持有的唯一 CameraSessionManager 与数据库实例。mock/real 分别实现同签名 CameraFactory 和 PlatformBindings。未接入能力返回明确受限结果。
   - 纯协议与业务接口不依赖 Android。共享 JVM 夹具放 test，mock 专属放 testMock，真实后端注入测试放 testReal。避免公共测试直接导入 FakeCameraPort。
   - **审查**：检查一次从页面事件到接口返回的调用链。验证两个变体的同名工厂签名相同。补工厂选择、过期 epoch 拒绝和不可用能力的单元用例。
