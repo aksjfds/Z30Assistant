@@ -6,15 +6,11 @@ import local.z30.assistant.catalog.*
 import local.z30.assistant.transfer.*
 import android.os.SystemClock
 import androidx.room.Room
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import local.z30.assistant.camera.ConnectionHistory
 import local.z30.assistant.camera.model.Backend
 import local.z30.assistant.camera.model.DeviceCaps
 import local.z30.assistant.camera.CameraFactory
 import local.z30.assistant.camera.CameraSessionManager
-import local.z30.assistant.camera.model.CameraError
-import local.z30.assistant.camera.model.CameraException
 import local.z30.assistant.data.AppDb
 import local.z30.assistant.shoot.AudioInput
 import local.z30.assistant.shoot.Clock
@@ -23,11 +19,12 @@ class AppContainer(context: Context) {
     private val app = context.applicationContext
     val database by lazy { Room.databaseBuilder(app, AppDb::class.java, "z30.db").build() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val audio: AudioInput = PlatformBindings.audio()
+    val audio: AudioInput = PlatformBindings.audio(app)
     val clock: Clock = object : Clock {
         override fun monotonicMillis() = SystemClock.elapsedRealtime()
         override fun wallMillis() = System.currentTimeMillis()
     }
+    val program = local.z30.assistant.shoot.Program(clock, audio)
     private val history = object : ConnectionHistory {
         private val prefs = app.getSharedPreferences("last_camera", Context.MODE_PRIVATE)
         override val lastMethod: Backend?
@@ -48,9 +45,4 @@ class AppContainer(context: Context) {
     val catalog by lazy { CatalogRepository(sessions, database.catalog()) }
     val thumbs by lazy { ThumbnailStore(app.cacheDir.resolve("thumbs"), sessions) }
     fun runTransfers() = PlatformBindings.runTransfers(app, transfers)
-}
-
-internal class UnavailableInputs(private val backend: String) : AudioInput {
-    private fun reject(step: String): Nothing = throw CameraException(CameraError.Unsupported, "$backend.$step")
-    override fun frames(): Flow<ShortArray> = flow { reject("audio") }
 }

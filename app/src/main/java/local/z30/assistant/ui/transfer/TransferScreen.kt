@@ -28,7 +28,7 @@ import local.z30.assistant.ui.components.*
 
 private fun size(n: Long?) = n?.let { "%.2f MB".format(it / 1e6) } ?: "大小未知"
 
-@Composable private fun Location(storage: TransferStorage, pick: ((String) -> Unit)? = null, close: () -> Unit) {
+@Composable internal fun Location(storage: TransferStorage, pick: ((String) -> Unit)? = null, close: () -> Unit) {
     val current by storage.folder.collectAsStateWithLifecycle()
     val once by storage.temporary.collectAsStateWithLifecycle()
     var error by remember { mutableStateOf(false) }
@@ -45,7 +45,7 @@ private fun size(n: Long?) = n?.let { "%.2f MB".format(it / 1e6) } ?: "大小未
         Column(Modifier.testTag("T04").verticalScroll(rememberScrollState())) {
             Text(current.ifBlank { "请选择可写目录" })
             if (once) Text("仅本次可用")
-            Text(if (pick == null) "仅影响之后确认的任务" else "仅更新本批未完成项，默认位置保持不变")
+            Text(if (pick == null) "仅影响之后确认的任务" else "仅用于这次保存，默认位置保持不变")
             if (Build.VERSION.SDK_INT >= 29) TextButton({ if (pick == null) storage.reset() else pick(DEFAULT_FOLDER) }) { Text("使用系统默认目录") }
             TextButton({
                 runCatching { picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) }.onFailure { error = true }

@@ -5,7 +5,7 @@ import local.z30.assistant.transfer.*
 import android.content.Context
 
 object PlatformBindings {
-    fun audio(): AudioInput = UnavailableInputs("real")
+    fun audio(context: Context): AudioInput = local.z30.assistant.shoot.Microphone(context)
     fun runTransfers(context: Context, queue: QueueRunner) {
         if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(
             android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)

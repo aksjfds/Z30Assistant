@@ -117,6 +117,7 @@ fun Z30Navigation(container: AppContainer) {
                     mock = mock, session = session, last = container.sessions.lastMethod,
                     onGuide = { nav.navigate("camera/connect/" + it.name) { launchSingleTop = true } },
                     onConnect = vm::connectSample, onDisconnect = { if (running) disconnect = true else vm.disconnect() }, onBrowse = { nav.select(Tab.Album) },
+                    onTools = { nav.navigate("advanced/home") { launchSingleTop = true } },
                     onRemote = { nav.navigate("camera/remote") { launchSingleTop = true } }
                 )
             }
@@ -130,7 +131,12 @@ fun Z30Navigation(container: AppContainer) {
                 }
             }
             composable("camera/remote") {
-                RemoteScreen(container) { nav.popBackStack() }
+                RemoteScreen(container, { nav.navigate("advanced/remote") { launchSingleTop = true } }) { nav.popBackStack() }
+            }
+            composable("advanced/{source}") { page ->
+                local.z30.assistant.ui.shoot.AdvancedScreen(container, page.arguments?.getString("source") == "remote") {
+                    nav.popBackStack()
+                }
             }
             composable(Tab.Album.route) { AlbumScreen(container, { nav.select(Tab.Transfer) }) { nav.select(Tab.Camera) } }
             composable(Tab.Transfer.route) { TransferScreen(container) { nav.select(Tab.Album) } }

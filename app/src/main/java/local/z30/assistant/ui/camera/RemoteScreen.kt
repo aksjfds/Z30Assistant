@@ -22,7 +22,7 @@ import local.z30.assistant.camera.model.*
 import local.z30.assistant.catalog.*
 
 @Composable
-fun RemoteScreen(app: AppContainer, back: () -> Unit) {
+fun RemoteScreen(app: AppContainer, tools: () -> Unit = {}, back: () -> Unit) {
     val vm: RemoteModel = viewModel(factory = viewModelFactory { initializer { RemoteModel(app) } })
     var leave by remember { mutableStateOf(false) }
     var dial by remember { mutableStateOf<Dial?>(null) }
@@ -108,7 +108,7 @@ fun RemoteScreen(app: AppContainer, back: () -> Unit) {
                     if (vm.busy) CircularProgressIndicator(Modifier.size(30.dp)) else Text("拍摄")
                 }
             }
-            TextButton({}, enabled = false, modifier = Modifier.widthIn(min = 64.dp)) { Text("工具") }
+            TextButton(tools, enabled = ready, modifier = Modifier.widthIn(min = 64.dp)) { Text("工具") }
         }
     }
     val chosen = dial

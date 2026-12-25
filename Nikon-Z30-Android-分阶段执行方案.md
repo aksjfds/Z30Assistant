@@ -138,14 +138,12 @@ GitHub Actions 未验证。下一项 M2-1 从 ui/album 和 CameraSessionManager 
 
 ### M3 遥控参数与单次曝光
 
-本阶段工作树记录（基线 `cb134e2`）。下列勾选仅表示源码接线、测试源码与静态核对，GitHub Actions 未验证，Z30 与 Android 手机待测。
+M3 已提交（`ae276e8`，基线 `cb134e2`）。下列勾选仅表示源码接线、测试源码与静态核对，GitHub Actions 未验证，Z30 与 Android 手机待测。
 
 | 任务 | 代码路径和证据 | 验证边界 |
 |---|---|---|
 | M3-1 | 从 C03 进入 RemoteScreen，RemoteModel 协调文件边界暂停和按需 USB 切换。Controls、NikonControl、TransactionEngine 和 Transport 限定声明属性与原始值。ControlSheets 承载草稿、显式应用和具名预设。FrameVectorTest、NikonControlTest 与 RemoteWorkflowTest 覆盖 V04、只读、特殊值、换镜头、回读不符和预设不发快门。 | C03 不主动切换。未确认的自动 ISO、色温、未知类型或约束不足的属性不开放写入。USB 切换会更换会话，无法可靠匹配的传输仍需重选。 |
-| M3-2 | ShotCoordinator 先互斥再读取卡和句柄，NikonControl 选择单条命令。IP 事件、声明的 Nikon 事件查询和句柄差集用于确认。FakeCameraPort 支持双格式、多个候选、响应丢失、重复事件和无缩略图。NikonControlTest、RemoteWorkflowTest、RemoteFlowTest 对应 R04、V06 快门和 U02。 | 结果未知或多组候选需核对，回看只请求缩略图。真实 Z30 的连接模式、机身参数、厂商指令、写卡和回看均待实测。S01 工具入口留给 M4。 |
-
-下一项 M4-1。拍摄计划应复用同一 ShotCoordinator，遇到未知结果必须停下，不新增自动补拍路径。
+| M3-2 | ShotCoordinator 先互斥再读取卡和句柄，NikonControl 选择单条命令。IP 事件、声明的 Nikon 事件查询和句柄差集用于确认。FakeCameraPort 支持双格式、多个候选、响应丢失、重复事件和无缩略图。NikonControlTest、RemoteWorkflowTest、RemoteFlowTest 对应 R04、V06 快门和 U02。 | 结果未知或多组候选需核对，回看只请求缩略图。真实 Z30 的连接模式、机身参数、厂商指令、写卡和回看均待实测。S01 工具入口见 M4。 |
 
 参考开发方案第 2.4、4.7、4.11 节。
 
@@ -161,13 +159,22 @@ GitHub Actions 未验证。下一项 M2-1 从 ui/album 和 CameraSessionManager 
 
 ### M4 高级拍摄与本地合成
 
+M4 工作树记录（基线 `ae276e8`）。勾选表示已实现源码、补充测试源码并进行静态审查。尚未在 GitHub Actions 构建或运行测试。
+
+| 任务 | 实现和审查入口 | 待验证项 |
+|---|---|---|
+| M4-1 | AdvancedScreen、ShootModel、Program 和 ShotCoordinator 处理 S01–S03。Microphone 仅用于 real，FakeAudio 仅用于 mock。ProgramTest、FakeAudioTest、AdvancedFlowTest 覆盖调度、权限中断、声音门限、旋转与离线入口。 | U03、R09 真实权限与失焦行为、Z30 曝光时长及断连后的机身状态待测。 |
+| M4-2 | LocalScreen、LocalModel、ComposeMedia、Frames、Avc 实现 S04。QueueRunner.publishLocal 复用 Publication，编码失败不创建公共副本。FramesTest 检查时间轴、亮点、排序、内存和失败分支。VideoTimelineTest 在支持的设备上编码 30 帧并读取封装结果。 | CI 默认仅编译仪器测试。仍需验证 AVC 兼容性、播放、峰值内存、实际 JPEG 方向及 SAF 授权。 |
+
+下一项 M5-1。沿用既有 JPEG 方向处理和发布日志，保留 M4 的离线入口。
+
 参考开发方案第 2.5、4.10 节。两个工作项分别依赖硬件控制接口和本地文件接口。
 
-- [ ] **M4-1　调度与声控**　前置 M3-2。
+- [x] **M4-1　调度与声控**　前置 M3-2。
   - 接 S01–S03。将倒计时、间隔、定时、声音触发复用同一个快门入口。注入单调时钟、时区、日历时间和声音输入。只有 real 在进入声控时请求麦克风。
   - **审查**：U03 和 R09 的麦克风分支。覆盖零值、时间变化、忙时错过计划点、持续噪声、冷却、拒绝权限与中断。停止后新增命令为零，旋转不重复启动，退后台释放麦克风并终止计划。
 
-- [ ] **M4-2　离线延时和星轨**　前置 M2-2、M2-4。可独立于 M3 完成。
+- [x] **M4-2　离线延时和星轨**　前置 M2-2、M2-4。可独立于 M3 完成。
   - 在 S01 提供离线入口，S04 接本地 JPEG 选择、顺序核对、逐帧编码与分块合成。用相同发布器另存输出，明确处理取消、内存预算与编码器降级。
   - **审查**：30 帧以 10 fps 生成目标时间轴约 3 秒，检查时间戳、帧序和结束信号。两幅亮点图合成保留两点。注入编码器失败时不发布损坏副本。真机播放与内存峰值待测。
 

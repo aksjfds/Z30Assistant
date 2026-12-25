@@ -246,6 +246,36 @@ class QueueRunner(private val dao: TransferDao, private val sessions: CameraSess
         if (error == CameraError.NoSpace) dao.all().filterNot { it.phase.terminal() }.map { it.batchId }.distinct().forEach { pause(it, true) }
     }
 
+    // Generated media bypasses the camera queue but shares its crash recovery journal.
+    suspend fun publishLocal(file: java.io.File, name: String, folder: String, width: Int, height: Int) {
+        recovery.await()
+        check(storage.writable(folder)) { "请重新授权保存目录" }
+        val key = UUID.randomUUID().toString()
+        val kind = if (name.endsWith(".mp4")) Kind.VIDEO else Kind.JPEG
+        val source = MediaEntry("local:$key",key,null,0,0,"",name,"",kind,file.length(),
+            width,height,false,null,0)
+        val hash = file.inputStream().sha()
+        val intent = TransferTask.create(key,0,source,folder,false).copy(phase = Phase.Publishing,
+            inputHash = hash, outputHash = hash, bytes = file.length(), outputSize = file.length(),
+            verification = "本地合成")
+        val stage = storage.staging(intent)
+        currentCoroutineContext().ensureActive()
+        check(file.renameTo(stage)) { "无法暂存合成结果" }
+        withContext(NonCancellable) {
+            try {
+                check(dao.add(listOf(intent)).single() != -1L)
+                Publication.publish(intent,storage.publication(intent,stage),dao::update)
+                stage.delete()
+            } catch (failure: Exception) {
+                val old = dao.get(intent.taskId)
+                if (old == null) stage.delete()
+                else if (old.phase == Phase.Publishing)
+                    dao.update(old.next(Phase.NeedsReview,"本地合成保存结果待核对"))
+                throw IllegalStateException("保存未确认，请在传输页核对",failure)
+            }
+        }
+    }
+
     suspend fun saveSeparate(t: TransferTask): Boolean = lock.withLock {
         recovery.await()
         val old = dao.get(t.taskId) ?: return@withLock false

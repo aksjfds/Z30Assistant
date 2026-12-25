@@ -8,6 +8,7 @@ interface Clock {
 }
 
 interface AudioInput {
+    fun clap() {}
     // A collector owns the capture lifetime. Cancellation must release the audio source.
     fun frames(): Flow<ShortArray>
 }

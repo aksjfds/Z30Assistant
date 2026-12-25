@@ -53,6 +53,7 @@ class RemoteModel(private val app: AppContainer) : ViewModel() {
     val pending get() = queue.running.value || queue.tasks.value.any { it.phase == Phase.Queued && !it.pauseRequested }
 
     init {
+        viewModelScope.launch { shots.review.collect { uncertain = it } }
         viewModelScope.launch {
             sessions.events.collect { event ->
                 if (event.epoch == device?.epoch && event.code.toInt() == 0x4006) {

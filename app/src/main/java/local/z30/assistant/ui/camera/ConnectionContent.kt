@@ -52,7 +52,7 @@ internal fun ConnectionStatus(session: SessionState, stop: () -> Unit) {
 }
 
 @Composable
-fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, remote: () -> Unit = {}, summary: String = "", disconnect: () -> Unit) {
+fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, remote: () -> Unit = {}, summary: String = "", tools: () -> Unit = {}, disconnect: () -> Unit) {
     PageScaffold("C03", stringResource(R.string.camera)) {
         Text(device.model, style = MaterialTheme.typography.headlineMedium)
         if (device.recognized && device.backend != Backend.Simulated) Text("已识别上次连接的相机")
@@ -76,6 +76,7 @@ fun ConnectedScreen(device: DeviceCaps, browse: () -> Unit = {}, remote: () -> U
         if (device.storage.isNotEmpty()) PrimaryAction("浏览相册", "C03.browse", browse)
         if (device.backend == Backend.Mtp) Text("进入遥控后读取拍摄参数")
         if (summary.isNotBlank()) Text(summary)
+        TextButton(tools) { Text("高级拍摄") }
         TextButton(remote, Modifier.testTag("C03.remote")) { Text("遥控拍摄") }
         PrimaryAction("断开连接", "C03.disconnect", disconnect)
     }

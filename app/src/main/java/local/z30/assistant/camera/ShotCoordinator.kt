@@ -10,8 +10,11 @@ import local.z30.assistant.catalog.*
 
 class ShotCoordinator(private val sessions: CameraSessionManager) {
     private val occupied = AtomicBoolean()
-    @Volatile var needsReview = false
-        private set
+    private val reviewState = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val review: kotlinx.coroutines.flow.StateFlow<Boolean> = reviewState
+    var needsReview: Boolean
+        get() = reviewState.value
+        private set(value) { reviewState.value = value }
     fun acknowledge() { if (!occupied.get()) needsReview = false }
 
     private suspend fun CameraPort.snapshot(preflight: Boolean = false): Set<ObjectRef> {

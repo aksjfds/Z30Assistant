@@ -5,7 +5,7 @@ import local.z30.assistant.transfer.*
 import android.content.Context
 
 object PlatformBindings {
-    fun audio(): AudioInput = UnavailableInputs("mock")
+    fun audio(context: Context): AudioInput = local.z30.assistant.shoot.FakeAudio()
     fun runTransfers(context: Context, queue: QueueRunner) {
         queue.launch()
     }

@@ -23,10 +23,10 @@ enum class Guide(val title: Int, val icon: Int, val hint: Int, val steps: Int) {
 @Composable
 fun CameraScreen(
     mock: Boolean, onGuide: (Guide) -> Unit, onConnect: () -> Unit,
-    session: SessionState = SessionState.Idle, last: Backend? = null, onDisconnect: () -> Unit = {}, onBrowse: () -> Unit = {}, onRemote: () -> Unit = {}, summary: String = ""
+    session: SessionState = SessionState.Idle, last: Backend? = null, onDisconnect: () -> Unit = {}, onBrowse: () -> Unit = {}, onRemote: () -> Unit = {}, summary: String = "", onTools: () -> Unit = {}
 ) {
     if (session is SessionState.Ready) {
-        ConnectedScreen(session.device, onBrowse, onRemote, summary, onDisconnect)
+        ConnectedScreen(session.device, onBrowse, onRemote, summary, onTools, onDisconnect)
         return
     }
     PageScaffold("C01", stringResource(R.string.camera)) {
@@ -39,6 +39,7 @@ fun CameraScreen(
                 Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary
             )
             Text(stringResource(R.string.connect_title), style = MaterialTheme.typography.titleLarge)
+            androidx.compose.material3.TextButton(onTools) { Text("高级拍摄") }
             ConnectionStatus(session, onDisconnect)
             if (session is SessionState.Retrying || session is SessionState.Opening) return@Column
             if (mock) {
